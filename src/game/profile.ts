@@ -1,0 +1,665 @@
+export type GameMode = 'solo' | 'timetrial';
+export type RimStyle = 'chrome' | 'matte' | 'gold' | 'cyan';
+export type UpgradeKey = 'engine' | 'accel' | 'nitro' | 'bombs';
+export type CarBodyStyle = 'coupe' | 'muscle' | 'gt_aero' | 'hyper' | 'prototype';
+
+export const LEVELS_PER_TERRAIN = 20;
+export const STARS_PER_TERRAIN_GATE = 32;
+
+export interface FlagSpec {
+  id: string;
+  label: string;
+  shortCode: string;
+  layout: 'vertical' | 'horizontal' | 'checkered' | 'circle' | 'diamond';
+  colors: [string, string, string];
+}
+
+export interface TerrainSpec {
+  index: number; // 0 = Terrain 1 (Afrique, Niv. 1-20), 1 = Terrain 2 (Maroc, Niv. 21-40), ...
+  id: string;
+  country: string;
+  circuitName: string;
+  flagId: string;
+  levelStart: number;
+  levelEnd: number;
+  requiredStars: number;
+  accentCss: string;
+  skyHex: number;
+  fogHex: number;
+  sunHex: number;
+  mapCoord: { x: number; y: number };
+}
+
+export interface CarModelSpec {
+  id: string;
+  brand: string;
+  name: string;
+  tagline: string;
+  bodyStyle: CarBodyStyle;
+  reliability: number; // 0..100 %
+  priceCoins: number;
+  priceDiamonds: number;
+  resaleCoins: number;
+  speedBonusKmh: number;
+  accelBonus: number;
+  nitroCapacityBonus: number;
+  defaultColorHex: number;
+  defaultAccentHex: number;
+  wingStyle: 'gt' | 'twin' | 'ducktail' | 'proto';
+}
+
+export interface TimeTrialChallenge {
+  id: string;
+  title: string;
+  subtitle: string;
+  targetTimeMs: number;
+  rewardCoins: number;
+  rewardDiamonds: number;
+}
+
+export interface PlayerUpgrades {
+  engine: number; // 1..5
+  accel: number; // 1..5
+  nitro: number; // 1..5
+  bombs: number; // 1..5
+}
+
+export interface PlayerProfile {
+  username: string;
+  coins: number;
+  diamonds: number;
+  ownedCarIds: string[];
+  equippedCarId: string;
+  carColorHex: number;
+  accentColorHex: number;
+  rimStyle: RimStyle;
+  flagId: string;
+  customText: string;
+  customTextColor: string;
+  upgrades: PlayerUpgrades;
+  currentLevel: number;
+  highestLevel: number;
+  levelStars: Record<number, number>;
+  completedChallenges: string[];
+}
+
+export const FLAG_OPTIONS: FlagSpec[] = [
+  { id: 'racing', label: 'Damier GP', shortCode: 'GP', layout: 'checkered', colors: ['#ffffff', '#0f172a', '#ef4444'] },
+  { id: 'fr', label: 'France', shortCode: 'FR', layout: 'vertical', colors: ['#0055a4', '#ffffff', '#ef4135'] },
+  { id: 'ml', label: 'Mali', shortCode: 'ML', layout: 'vertical', colors: ['#14b53a', '#fcd116', '#ce1126'] },
+  { id: 'sn', label: 'Sénégal', shortCode: 'SN', layout: 'vertical', colors: ['#00853f', '#fdef42', '#e31b23'] },
+  { id: 'ci', label: 'Côte d’Ivoire', shortCode: 'CI', layout: 'vertical', colors: ['#f77f00', '#ffffff', '#009e60'] },
+  { id: 'ma', label: 'Maroc', shortCode: 'MA', layout: 'circle', colors: ['#c1272d', '#006233', '#c1272d'] },
+  { id: 'ke', label: 'Kenya', shortCode: 'KE', layout: 'horizontal', colors: ['#0f172a', '#bb0000', '#006600'] },
+  { id: 'za', label: 'Afrique du Sud', shortCode: 'ZA', layout: 'horizontal', colors: ['#007749', '#ffb81c', '#001489'] },
+  { id: 'eg', label: 'Égypte', shortCode: 'EG', layout: 'horizontal', colors: ['#ce1126', '#ffffff', '#0f172a'] },
+  { id: 'it', label: 'Italie', shortCode: 'IT', layout: 'vertical', colors: ['#009246', '#ffffff', '#ce2b37'] },
+  { id: 'jp', label: 'Japon', shortCode: 'JP', layout: 'circle', colors: ['#ffffff', '#bc002d', '#ffffff'] },
+  { id: 'br', label: 'Brésil', shortCode: 'BR', layout: 'diamond', colors: ['#009c3b', '#ffdf00', '#002776'] },
+];
+
+const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd' | 'requiredStars'>> = [
+  {
+    id: 'afrique-sahara',
+    country: 'Afrique · Sahara',
+    circuitName: 'Dunes & Viaduc Doré',
+    flagId: 'sn',
+    accentCss: '#f59e0b',
+    skyHex: 0xc8785c,
+    fogHex: 0xd68462,
+    sunHex: 0xffd580,
+    mapCoord: { x: 24, y: 38 },
+  },
+  {
+    id: 'maroc-atlas',
+    country: 'Maroc',
+    circuitName: 'Grand Prix de l’Atlas',
+    flagId: 'ma',
+    accentCss: '#ef4444',
+    skyHex: 0x7a4e7d,
+    fogHex: 0x9b6482,
+    sunHex: 0xffb36b,
+    mapCoord: { x: 31, y: 17 },
+  },
+  {
+    id: 'ci-abidjan',
+    country: 'Côte d’Ivoire',
+    circuitName: 'Lagune d’Abidjan',
+    flagId: 'ci',
+    accentCss: '#10b981',
+    skyHex: 0x2e6f7e,
+    fogHex: 0x458b94,
+    sunHex: 0xfde047,
+    mapCoord: { x: 32, y: 49 },
+  },
+  {
+    id: 'kenya-rift',
+    country: 'Kenya',
+    circuitName: 'Rift Valley Savane',
+    flagId: 'ke',
+    accentCss: '#84cc16',
+    skyHex: 0xb46238,
+    fogHex: 0xc77746,
+    sunHex: 0xfef08a,
+    mapCoord: { x: 69, y: 51 },
+  },
+  {
+    id: 'za-cap',
+    country: 'Afrique du Sud',
+    circuitName: 'Corniche du Cap',
+    flagId: 'za',
+    accentCss: '#38bdf8',
+    skyHex: 0x24467c,
+    fogHex: 0x3b639c,
+    sunHex: 0xfbbf24,
+    mapCoord: { x: 56, y: 84 },
+  },
+  {
+    id: 'egypte-nil',
+    country: 'Égypte',
+    circuitName: 'Route des Pyramides',
+    flagId: 'eg',
+    accentCss: '#fbbf24',
+    skyHex: 0xb37442,
+    fogHex: 0xc98a52,
+    sunHex: 0xffe484,
+    mapCoord: { x: 64, y: 21 },
+  },
+];
+
+export function getTerrainByIndex(index: number): TerrainSpec {
+  const safeIdx = Math.max(0, Math.floor(index));
+  const template = BASE_TERRAINS[safeIdx % BASE_TERRAINS.length];
+  const cycle = Math.floor(safeIdx / BASE_TERRAINS.length);
+  return {
+    ...template,
+    index: safeIdx,
+    id: cycle === 0 ? template.id : `${template.id}-${cycle + 1}`,
+    country: cycle === 0 ? template.country : `${template.country} II+${cycle}`,
+    levelStart: safeIdx * LEVELS_PER_TERRAIN + 1,
+    levelEnd: (safeIdx + 1) * LEVELS_PER_TERRAIN,
+    requiredStars: safeIdx * STARS_PER_TERRAIN_GATE,
+  };
+}
+
+export function getTerrainForLevel(level: number): TerrainSpec {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const idx = Math.floor((safeLevel - 1) / LEVELS_PER_TERRAIN);
+  return getTerrainByIndex(idx);
+}
+
+export function getTotalStars(levelStars: Record<number, number>): number {
+  let sum = 0;
+  for (const val of Object.values(levelStars)) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      sum += Math.min(3, Math.floor(val));
+    }
+  }
+  return sum;
+}
+
+export function isTerrainUnlocked(terrainIndex: number, totalStars: number): boolean {
+  const terrain = getTerrainByIndex(terrainIndex);
+  return totalStars >= terrain.requiredStars;
+}
+
+export function getStarsForPosition(
+  position: number,
+  mode: GameMode,
+  challengePassed: boolean
+): number {
+  if (mode === 'timetrial') {
+    return challengePassed ? 3 : 0;
+  }
+  if (position === 1) return 3;
+  if (position === 2) return 2;
+  if (position === 3) return 1;
+  return 0;
+}
+
+export const CAR_CATALOG: CarModelSpec[] = [
+  {
+    id: 'veloce-gt',
+    brand: 'Veloce Italia',
+    name: 'Rosso Stradale GT',
+    tagline: 'Châssis agile · équilibre parfait',
+    bodyStyle: 'coupe',
+    reliability: 92,
+    priceCoins: 0,
+    priceDiamonds: 0,
+    resaleCoins: 0,
+    speedBonusKmh: 0,
+    accelBonus: 0,
+    nitroCapacityBonus: 0,
+    defaultColorHex: 0xb80e2a,
+    defaultAccentHex: 0x111827,
+    wingStyle: 'gt',
+  },
+  {
+    id: 'kurogane-r',
+    brand: 'Kurogane Tokyo',
+    name: 'R-Spec TwinTurbo',
+    tagline: 'Coupé musclé · relance nerveuse',
+    bodyStyle: 'muscle',
+    reliability: 88,
+    priceCoins: 1100,
+    priceDiamonds: 0,
+    resaleCoins: 720,
+    speedBonusKmh: 10,
+    accelBonus: 0.16,
+    nitroCapacityBonus: 10,
+    defaultColorHex: 0x1d70e8,
+    defaultAccentHex: 0xf8fafc,
+    wingStyle: 'ducktail',
+  },
+  {
+    id: 'bavaria-m9',
+    brand: 'Bavaria Motorsport',
+    name: 'M9 Endurance',
+    tagline: 'Blindage renforcé · haute fiabilité',
+    bodyStyle: 'gt_aero',
+    reliability: 96,
+    priceCoins: 1950,
+    priceDiamonds: 6,
+    resaleCoins: 1450,
+    speedBonusKmh: 16,
+    accelBonus: 0.22,
+    nitroCapacityBonus: 16,
+    defaultColorHex: 0xdbe2ea,
+    defaultAccentHex: 0x0ea5e9,
+    wingStyle: 'gt',
+  },
+  {
+    id: 'aerosol-hx',
+    brand: 'AéroSol France',
+    name: 'Hypérion Bi-Plan',
+    tagline: 'Aérodynamique active · vitesse pure',
+    bodyStyle: 'hyper',
+    reliability: 85,
+    priceCoins: 2800,
+    priceDiamonds: 14,
+    resaleCoins: 2150,
+    speedBonusKmh: 22,
+    accelBonus: 0.28,
+    nitroCapacityBonus: 20,
+    defaultColorHex: 0xf59e0b,
+    defaultAccentHex: 0x0f172a,
+    wingStyle: 'twin',
+  },
+  {
+    id: 'valhalla-z',
+    brand: 'Valhalla Nordic',
+    name: 'Z-Proto Carbone',
+    tagline: 'Hypercar ultime · pointe extrême',
+    bodyStyle: 'prototype',
+    reliability: 98,
+    priceCoins: 0,
+    priceDiamonds: 35,
+    resaleCoins: 3200,
+    speedBonusKmh: 30,
+    accelBonus: 0.38,
+    nitroCapacityBonus: 28,
+    defaultColorHex: 0x7c3aed,
+    defaultAccentHex: 0x38bdf8,
+    wingStyle: 'proto',
+  },
+];
+
+export const PAINT_SWATCHES: Array<{ id: string; label: string; hex: number; css: string }> = [
+  { id: 'crimson', label: 'Rouge Carmin', hex: 0xb80e2a, css: '#b80e2a' },
+  { id: 'cobalt', label: 'Bleu Cobalt', hex: 0x1d70e8, css: '#1d70e8' },
+  { id: 'solar', label: 'Or Solaire', hex: 0xf59e0b, css: '#f59e0b' },
+  { id: 'emerald', label: 'Vert Émeraude', hex: 0x18a957, css: '#18a957' },
+  { id: 'titanium', label: 'Titane Argent', hex: 0xdbe2ea, css: '#dbe2ea' },
+  { id: 'violet', label: 'Violet Obsidienne', hex: 0x7c3aed, css: '#7c3aed' },
+  { id: 'obsidian', label: 'Noir Carbone', hex: 0x1e293b, css: '#1e293b' },
+];
+
+export const TEXT_COLOR_SWATCHES: Array<{ id: string; label: string; css: string }> = [
+  { id: 'white', label: 'Blanc Pur', css: '#ffffff' },
+  { id: 'gold', label: 'Or Ambre', css: '#fbbf24' },
+  { id: 'cyan', label: 'Cyan Électrique', css: '#38bdf8' },
+  { id: 'crimson', label: 'Rouge Racing', css: '#ef4444' },
+  { id: 'black', label: 'Noir Mat', css: '#0f172a' },
+];
+
+export const TIME_TRIAL_CHALLENGES: TimeTrialChallenge[] = [
+  {
+    id: 'bronze-sprint',
+    title: 'Défi Sprint Viaduc',
+    subtitle: 'Finir sous 00:39.00',
+    targetTimeMs: 39_000,
+    rewardCoins: 350,
+    rewardDiamonds: 5,
+  },
+  {
+    id: 'silver-apex',
+    title: 'Défi Trajectoire Argent',
+    subtitle: 'Finir sous 00:35.50',
+    targetTimeMs: 35_500,
+    rewardCoins: 600,
+    rewardDiamonds: 10,
+  },
+  {
+    id: 'gold-supersonic',
+    title: 'Défi Chronomètre Or',
+    subtitle: 'Finir sous 00:32.50',
+    targetTimeMs: 32_500,
+    rewardCoins: 1000,
+    rewardDiamonds: 18,
+  },
+];
+
+export const MAX_UPGRADE_LEVEL = 5;
+
+export const DEFAULT_PROFILE: PlayerProfile = {
+  username: 'PILOTE_2027',
+  coins: 1500,
+  diamonds: 25,
+  ownedCarIds: ['veloce-gt'],
+  equippedCarId: 'veloce-gt',
+  carColorHex: 0xb80e2a,
+  accentColorHex: 0x111827,
+  rimStyle: 'chrome',
+  flagId: 'racing',
+  customText: 'RC 2027',
+  customTextColor: '#ffffff',
+  upgrades: {
+    engine: 1,
+    accel: 1,
+    nitro: 1,
+    bombs: 1,
+  },
+  currentLevel: 1,
+  highestLevel: 1,
+  levelStars: {},
+  completedChallenges: [],
+};
+
+const PROFILE_STORAGE_KEY = 'racing_car_2027_profile_v3';
+
+export function sanitizeUsername(input: string): string {
+  const cleaned = input.replace(/[^\p{L}\p{N}_\- ]/gu, '').trim().slice(0, 16);
+  return cleaned.length >= 2 ? cleaned.toUpperCase() : 'PILOTE_2027';
+}
+
+export function sanitizeCustomText(input: string): string {
+  return input.replace(/[^\p{L}\p{N}\-_ ]/gu, '').trim().slice(0, 12).toUpperCase();
+}
+
+export function getFlagSpec(flagId: string): FlagSpec {
+  return FLAG_OPTIONS.find((f) => f.id === flagId) ?? FLAG_OPTIONS[0];
+}
+
+export function getLevelDifficultyConfig(level: number): {
+  level: number;
+  tierLabel: string;
+  rivalSpeedBonusKmh: number;
+  obstacleRatio: number;
+  coinMultiplier: number;
+  diamondBonus: number;
+} {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const tierLabel =
+    safeLevel <= 10
+      ? 'Série 1-10'
+      : safeLevel <= 20
+      ? 'Série 11-20'
+      : safeLevel <= 40
+      ? 'Élite'
+      : safeLevel <= 60
+      ? 'Maître'
+      : 'Infini';
+
+  return {
+    level: safeLevel,
+    tierLabel,
+    rivalSpeedBonusKmh: Math.min(110, (safeLevel - 1) * 4.2),
+    obstacleRatio: Math.min(0.46, 0.22 + (safeLevel - 1) * 0.014),
+    coinMultiplier: 1 + Math.min(3.5, (safeLevel - 1) * 0.1),
+    diamondBonus: Math.floor((safeLevel - 1) / 3),
+  };
+}
+
+export function sanitizeProfile(raw: Partial<PlayerProfile> | null | undefined): PlayerProfile {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_PROFILE,
+      ownedCarIds: [...DEFAULT_PROFILE.ownedCarIds],
+      upgrades: { ...DEFAULT_PROFILE.upgrades },
+      levelStars: {},
+      completedChallenges: [],
+    };
+  }
+
+  const clampInt = (val: unknown, min: number, max: number, fallback: number) =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.min(max, Math.round(val))) : fallback;
+
+  const ownedSet = new Set<string>(['veloce-gt']);
+  if (Array.isArray(raw.ownedCarIds)) {
+    for (const id of raw.ownedCarIds) {
+      if (typeof id === 'string' && CAR_CATALOG.some((c) => c.id === id)) {
+        ownedSet.add(id);
+      }
+    }
+  }
+  const ownedCarIds = Array.from(ownedSet);
+  const equippedCarId =
+    typeof raw.equippedCarId === 'string' && ownedSet.has(raw.equippedCarId) ? raw.equippedCarId : 'veloce-gt';
+
+  const validColor = PAINT_SWATCHES.some((s) => s.hex === raw.carColorHex)
+    ? (raw.carColorHex as number)
+    : DEFAULT_PROFILE.carColorHex;
+
+  const validAccent = PAINT_SWATCHES.some((s) => s.hex === raw.accentColorHex)
+    ? (raw.accentColorHex as number)
+    : DEFAULT_PROFILE.accentColorHex;
+
+  const validRim: RimStyle =
+    raw.rimStyle === 'chrome' || raw.rimStyle === 'matte' || raw.rimStyle === 'gold' || raw.rimStyle === 'cyan'
+      ? raw.rimStyle
+      : DEFAULT_PROFILE.rimStyle;
+
+  const validFlag = FLAG_OPTIONS.some((f) => f.id === raw.flagId)
+    ? (raw.flagId as string)
+    : DEFAULT_PROFILE.flagId;
+
+  const validTextColor = TEXT_COLOR_SWATCHES.some((t) => t.css === raw.customTextColor)
+    ? (raw.customTextColor as string)
+    : DEFAULT_PROFILE.customTextColor;
+
+  const rawUp = raw.upgrades ?? DEFAULT_PROFILE.upgrades;
+
+  const completedChallenges = Array.isArray(raw.completedChallenges)
+    ? raw.completedChallenges.filter(
+        (id): id is string => typeof id === 'string' && TIME_TRIAL_CHALLENGES.some((c) => c.id === id)
+      )
+    : [];
+
+  const levelStars: Record<number, number> = {};
+  if (raw.levelStars && typeof raw.levelStars === 'object') {
+    for (const [k, v] of Object.entries(raw.levelStars)) {
+      const lvl = Number(k);
+      if (Number.isInteger(lvl) && lvl >= 1 && typeof v === 'number' && Number.isFinite(v)) {
+        const clampedStars = Math.max(0, Math.min(3, Math.floor(v)));
+        if (clampedStars > 0) levelStars[lvl] = clampedStars;
+      }
+    }
+  }
+
+  const totalStars = getTotalStars(levelStars);
+  let highestLevel = clampInt(raw.highestLevel, 1, 999_999, 1);
+  // Enforce terrain star gate on highestLevel
+  while (highestLevel > 1 && !isTerrainUnlocked(getTerrainForLevel(highestLevel).index, totalStars)) {
+    highestLevel--;
+  }
+  const currentLevel = Math.min(highestLevel, clampInt(raw.currentLevel, 1, 999_999, 1));
+
+  return {
+    username: typeof raw.username === 'string' ? sanitizeUsername(raw.username) : DEFAULT_PROFILE.username,
+    coins: clampInt(raw.coins, 0, 9_999_999, DEFAULT_PROFILE.coins),
+    diamonds: clampInt(raw.diamonds, 0, 999_999, DEFAULT_PROFILE.diamonds),
+    ownedCarIds,
+    equippedCarId,
+    carColorHex: validColor,
+    accentColorHex: validAccent,
+    rimStyle: validRim,
+    flagId: validFlag,
+    customText:
+      typeof raw.customText === 'string' ? sanitizeCustomText(raw.customText) : DEFAULT_PROFILE.customText,
+    customTextColor: validTextColor,
+    upgrades: {
+      engine: clampInt(rawUp.engine, 1, MAX_UPGRADE_LEVEL, 1),
+      accel: clampInt(rawUp.accel, 1, MAX_UPGRADE_LEVEL, 1),
+      nitro: clampInt(rawUp.nitro, 1, MAX_UPGRADE_LEVEL, 1),
+      bombs: clampInt(rawUp.bombs, 1, MAX_UPGRADE_LEVEL, 1),
+    },
+    currentLevel,
+    highestLevel,
+    levelStars,
+    completedChallenges: Array.from(new Set(completedChallenges)),
+  };
+}
+
+export function loadProfile(): PlayerProfile {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (!raw) return sanitizeProfile(null);
+    return sanitizeProfile(JSON.parse(raw) as Partial<PlayerProfile>);
+  } catch {
+    return sanitizeProfile(null);
+  }
+}
+
+export function saveProfile(profile: PlayerProfile): void {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getUpgradeCostCoins(level: number): number {
+  return 250 * level;
+}
+
+export function getEquippedCarSpec(profile: PlayerProfile): CarModelSpec {
+  return CAR_CATALOG.find((c) => c.id === profile.equippedCarId) ?? CAR_CATALOG[0];
+}
+
+export function getCarPerformanceStats(profile: PlayerProfile): {
+  topSpeedBonusKmh: number;
+  accelMultiplier: number;
+  maxNitroCapacity: number;
+  startingBombs: number;
+  reliabilityFactor: number;
+} {
+  const spec = getEquippedCarSpec(profile);
+  const engineBonus = (profile.upgrades.engine - 1) * 7.5;
+  const accelBonus = (profile.upgrades.accel - 1) * 0.12;
+  const nitroBonus = (profile.upgrades.nitro - 1) * 12;
+  const bombsCount = 2 + profile.upgrades.bombs;
+
+  return {
+    topSpeedBonusKmh: spec.speedBonusKmh + engineBonus,
+    accelMultiplier: 1 + spec.accelBonus + accelBonus,
+    maxNitroCapacity: 100 + spec.nitroCapacityBonus + nitroBonus,
+    startingBombs: bombsCount,
+    reliabilityFactor: spec.reliability / 100,
+  };
+}
+
+export function buyOrEquipCar(
+  profile: PlayerProfile,
+  carId: string
+): { profile: PlayerProfile; ok: boolean; reason?: string } {
+  const spec = CAR_CATALOG.find((c) => c.id === carId);
+  if (!spec) return { profile, ok: false, reason: 'Modèle introuvable.' };
+
+  if (profile.ownedCarIds.includes(carId)) {
+    return {
+      profile: {
+        ...profile,
+        equippedCarId: carId,
+        carColorHex: spec.defaultColorHex,
+        accentColorHex: spec.defaultAccentHex,
+      },
+      ok: true,
+    };
+  }
+
+  if (profile.coins < spec.priceCoins || profile.diamonds < spec.priceDiamonds) {
+    return { profile, ok: false, reason: 'Pièces ou diamants insuffisants.' };
+  }
+
+  return {
+    profile: {
+      ...profile,
+      coins: profile.coins - spec.priceCoins,
+      diamonds: profile.diamonds - spec.priceDiamonds,
+      ownedCarIds: [...profile.ownedCarIds, carId],
+      equippedCarId: carId,
+      carColorHex: spec.defaultColorHex,
+      accentColorHex: spec.defaultAccentHex,
+    },
+    ok: true,
+  };
+}
+
+export function sellCar(
+  profile: PlayerProfile,
+  carId: string
+): { profile: PlayerProfile; ok: boolean; earnedCoins: number; reason?: string } {
+  if (carId === 'veloce-gt') {
+    return { profile, ok: false, earnedCoins: 0, reason: 'Voiture de base non vendable.' };
+  }
+  if (!profile.ownedCarIds.includes(carId)) {
+    return { profile, ok: false, earnedCoins: 0, reason: 'Voiture non possédée.' };
+  }
+  const spec = CAR_CATALOG.find((c) => c.id === carId);
+  if (!spec || spec.resaleCoins <= 0) {
+    return { profile, ok: false, earnedCoins: 0, reason: 'Revente indisponible.' };
+  }
+
+  const nextOwned = profile.ownedCarIds.filter((id) => id !== carId);
+  const wasEquipped = profile.equippedCarId === carId;
+  const fallbackCar = CAR_CATALOG[0];
+
+  return {
+    profile: {
+      ...profile,
+      coins: profile.coins + spec.resaleCoins,
+      ownedCarIds: nextOwned,
+      equippedCarId: wasEquipped ? fallbackCar.id : profile.equippedCarId,
+      carColorHex: wasEquipped ? fallbackCar.defaultColorHex : profile.carColorHex,
+      accentColorHex: wasEquipped ? fallbackCar.defaultAccentHex : profile.accentColorHex,
+    },
+    ok: true,
+    earnedCoins: spec.resaleCoins,
+  };
+}
+
+export function purchaseUpgrade(
+  profile: PlayerProfile,
+  key: UpgradeKey
+): { profile: PlayerProfile; ok: boolean; reason?: string } {
+  const currentLevel = profile.upgrades[key];
+  if (currentLevel >= MAX_UPGRADE_LEVEL) {
+    return { profile, ok: false, reason: 'Niveau maximum atteint.' };
+  }
+  const cost = getUpgradeCostCoins(currentLevel);
+  if (profile.coins < cost) {
+    return { profile, ok: false, reason: 'Pièces insuffisantes.' };
+  }
+  return {
+    profile: {
+      ...profile,
+      coins: profile.coins - cost,
+      upgrades: {
+        ...profile.upgrades,
+        [key]: currentLevel + 1,
+      },
+    },
+    ok: true,
+  };
+}

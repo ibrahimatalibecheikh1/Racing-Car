@@ -1,0 +1,6 @@
+{
+  "name": "Apex Skyway 9:16",
+  "description": "Jeu de course automobile 3D en format portrait 9:16 avec bande sonore dynamique adaptative et génération musicale Lyria.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

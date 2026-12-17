@@ -1,0 +1,426 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  TRACK_LENGTH,
+  ROAD_HALF_WIDTH,
+  sampleTrackAt,
+  type TrackSample,
+} from './trackMath';
+import {
+  createInitialRaceState,
+  stepRaceSimulation,
+  stepTitleCruise,
+  formatRaceTime,
+  MAX_LANE_X,
+  MPS_TO_KMH,
+} from './raceEngine';
+import {
+  DEFAULT_SETTINGS,
+  sanitizeSettings,
+  convertSpeed,
+  getSensitivityMultiplier,
+} from './settings';
+import {
+  DEFAULT_PROFILE,
+  buyOrEquipCar,
+  getLevelDifficultyConfig,
+  getStarsForPosition,
+  getTerrainByIndex,
+  getTerrainForLevel,
+  getTotalStars,
+  isTerrainUnlocked,
+  purchaseUpgrade,
+  sanitizeCustomText,
+  sanitizeUsername,
+  sellCar,
+} from './profile';
+
+test('sampleTrackAt produces unit orthogonal basis vectors along the skyway', () => {
+  const sample: TrackSample = {
+    s: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    tx: 0,
+    ty: 0,
+    tz: -1,
+    rx: 1,
+    ry: 0,
+    rz: 0,
+    ux: 0,
+    uy: 1,
+    uz: 0,
+    heading: 0,
+    curvature: 0,
+  };
+
+  for (const s of [0, 250, 780, 1450, 2200]) {
+    sampleTrackAt(s, sample);
+    const tMag = Math.hypot(sample.tx, sample.ty, sample.tz);
+    const rMag = Math.hypot(sample.rx, sample.ry, sample.rz);
+    const uMag = Math.hypot(sample.ux, sample.uy, sample.uz);
+    assert.ok(Math.abs(tMag - 1) < 1e-4, `tangent unit length at s=${s}`);
+    assert.ok(Math.abs(rMag - 1) < 1e-4, `right unit length at s=${s}`);
+    assert.ok(Math.abs(uMag - 1) < 1e-4, `up unit length at s=${s}`);
+    const dotTR = sample.tx * sample.rx + sample.ty * sample.ry + sample.tz * sample.rz;
+    assert.ok(Math.abs(dotTR) < 1e-4, `tangent perpendicular to right at s=${s}`);
+  }
+});
+
+test('formatRaceTime renders MM:SS.cc cleanly', () => {
+  assert.equal(formatRaceTime(0), '00:00.00');
+  assert.equal(formatRaceTime(84450), '01:24.45');
+  assert.equal(formatRaceTime(125090), '02:05.09');
+});
+
+test('car survives opening frames without input and stays inside guardrails', () => {
+  const state = createInitialRaceState(null);
+  state.phase = 'playing';
+
+  for (let i = 0; i < 180; i++) {
+    stepRaceSimulation(state, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+
+  const player = state.racers[state.playerIndex];
+  assert.ok(player.s > 100, 'player advances smoothly without input');
+  assert.ok(Math.abs(player.laneX) <= ROAD_HALF_WIDTH, 'player remains within road width');
+  assert.equal(state.phase, 'playing');
+});
+
+test('steering and nitro boost alter laneX, speed, and nitro reserve', () => {
+  const state = createInitialRaceState(null);
+  state.phase = 'playing';
+  state.trackItems = [];
+  const startNitro = state.nitro;
+
+  for (let i = 0; i < 45; i++) {
+    stepRaceSimulation(state, 1 / 60, {
+      steerAxis: 1,
+      sliderTargetNormalized: null,
+      boostHeld: true,
+      brakeHeld: false,
+    });
+  }
+
+  const player = state.racers[state.playerIndex];
+  assert.ok(player.laneX > 1.0, 'steering right moves car to positive laneX');
+  assert.ok(player.laneX <= MAX_LANE_X, 'guardrail clamps laneX');
+  assert.ok(player.speedMps * MPS_TO_KMH > 235, 'nitro pushes speed past normal cruise');
+  assert.ok(state.nitro < startNitro, 'nitro depletes while boosting');
+});
+
+test('crossing TRACK_LENGTH transitions to gameover and freezes snapshot', () => {
+  const state = createInitialRaceState(95000);
+  state.phase = 'playing';
+  state.racers[state.playerIndex].s = TRACK_LENGTH - 2;
+  state.elapsedMs = 62000;
+
+  stepRaceSimulation(state, 0.05, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: true,
+    brakeHeld: false,
+  });
+
+  assert.equal(state.phase, 'gameover');
+  assert.ok(state.finishSnapshot !== null);
+  assert.equal(state.finishSnapshot.isNewBest, true);
+  assert.equal(state.bestTimeMs, state.finishSnapshot.finishTimeMs);
+});
+
+test('title cruise wraps smoothly without leaving track bounds', () => {
+  const state = createInitialRaceState(null);
+  state.racers[0].s = TRACK_LENGTH - 240;
+  stepTitleCruise(state, 0.05);
+  assert.ok(state.racers[0].s < 1000, 'title cruise loops back smoothly');
+});
+
+test('settings sanitization clamps volumes and falls back on invalid values', () => {
+  const clean = sanitizeSettings({
+    musicVolume: 1.5,
+    sfxVolume: -0.4,
+    soundtrackMood: 'invalid' as 'synthwave',
+    steeringSensitivity: 'high',
+    cameraShake: false,
+    speedUnit: 'mph',
+    carColorHex: 0x1d70e8,
+  });
+
+  assert.equal(clean.musicVolume, 1);
+  assert.equal(clean.sfxVolume, 0);
+  assert.equal(clean.soundtrackMood, DEFAULT_SETTINGS.soundtrackMood);
+  assert.equal(clean.steeringSensitivity, 'high');
+  assert.equal(clean.cameraShake, false);
+  assert.equal(clean.speedUnit, 'mph');
+  assert.equal(clean.carColorHex, 0x1d70e8);
+});
+
+test('convertSpeed and getSensitivityMultiplier compute expected values', () => {
+  assert.equal(convertSpeed(200, 'kmh'), 200);
+  assert.equal(convertSpeed(161, 'mph'), 100);
+  assert.ok(getSensitivityMultiplier('high') > getSensitivityMultiplier('normal'));
+  assert.ok(getSensitivityMultiplier('low') < getSensitivityMultiplier('normal'));
+});
+
+test('obstacles stay fixed and intact after impact, shield absorbs impact, and speed pads boost velocity without slowdown items', () => {
+  const state = createInitialRaceState(null, { mode: 'solo', seed: 42 });
+  state.phase = 'playing';
+
+  // Ensure zero slowdown items exist in generated tracks
+  assert.equal(
+    state.trackItems.some((item) => (item.kind as string) === 'slowdown'),
+    false,
+    'slowdown items must be completely removed'
+  );
+
+  const player = state.racers[0];
+  player.speedMps = 68;
+
+  // Collect coin, speed_pad, and shield_pickup
+  state.trackItems = [
+    { id: 1, kind: 'coin', s: player.s + 0.5, laneX: 0, collected: false },
+    { id: 2, kind: 'speed_pad', s: player.s + 0.9, laneX: 0, collected: false },
+    { id: 3, kind: 'shield_pickup', s: player.s + 1.2, laneX: 0, collected: false },
+  ];
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.equal(state.coinsCollected, 15);
+  assert.ok(player.speedBoostTimer > 1.5, 'speed pad grants turbo speed boost');
+  assert.ok(player.shieldTimer > 5.0, 'shield pickup grants protective shield');
+
+  // Hit a fixed obstacle WHILE shielded: obstacle stays intact (collected === false), shield absorbs it with zero speed loss
+  const fixedObstacle = { id: 4, kind: 'obstacle' as const, s: player.s + 0.7, laneX: player.laneX, collected: false };
+  state.trackItems = [fixedObstacle];
+  const speedWithShield = player.speedMps;
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.equal(fixedObstacle.collected, false, 'fixed obstacle must remain intact after collision');
+  assert.equal(player.shieldTimer, 0, 'shield is consumed absorbing impact');
+  assert.ok(player.speedMps >= speedWithShield * 0.95, 'shield prevents speed crash');
+
+  // Hit the same fixed obstacle unshielded after cooldown: obstacle STILL stays intact and slows car
+  player.obstacleHitCooldown = 0;
+  fixedObstacle.s = player.s + 0.7;
+  fixedObstacle.laneX = player.laneX;
+  const speedBeforeCrash = player.speedMps;
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.equal(fixedObstacle.collected, false, 'fixed obstacle remains intact even unshielded');
+  assert.ok(player.speedMps < speedBeforeCrash * 0.85, 'unshielded obstacle collision slows player');
+});
+
+test('launching a bomb hits a rival ahead and stuns them', () => {
+  const state = createInitialRaceState(null, { mode: 'solo', seed: 7 });
+  state.phase = 'playing';
+  const player = state.racers[0];
+  const rival = state.racers[1];
+  rival.s = player.s + 14;
+  rival.laneX = player.laneX;
+  const startBombs = state.bombsAmmo;
+
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+    fireBombJustPressed: true,
+  });
+  assert.equal(state.bombsAmmo, startBombs - 1);
+
+  for (let i = 0; i < 20; i++) {
+    stepRaceSimulation(state, 0.03, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.ok(state.bombsHit >= 1, 'bomb should strike the rival ahead');
+  assert.ok(rival.stunTimer > 0, 'struck rival should enter stun recovery');
+});
+
+test('garage buy/sell, infinite level difficulty progression, and text sanitization work cleanly', () => {
+  assert.equal(sanitizeUsername('  turbo_fox!! '), 'TURBO_FOX');
+  assert.equal(sanitizeCustomText('rc 2027 racing extra'), 'RC 2027 RACI');
+
+  const buyRes = buyOrEquipCar({ ...DEFAULT_PROFILE, coins: 1500 }, 'kurogane-r');
+  assert.equal(buyRes.ok, true);
+  assert.equal(buyRes.profile.coins, 400);
+  assert.equal(buyRes.profile.equippedCarId, 'kurogane-r');
+
+  const upRes = purchaseUpgrade(buyRes.profile, 'engine');
+  assert.equal(upRes.ok, true);
+  assert.equal(upRes.profile.upgrades.engine, 2);
+  assert.equal(upRes.profile.coins, 150);
+
+  const sellRes = sellCar(upRes.profile, 'kurogane-r');
+  assert.equal(sellRes.ok, true);
+  assert.equal(sellRes.earnedCoins, 720);
+  assert.equal(sellRes.profile.coins, 870);
+  assert.equal(sellRes.profile.equippedCarId, 'veloce-gt');
+
+  const lvl1 = getLevelDifficultyConfig(1);
+  const lvl12 = getLevelDifficultyConfig(12);
+  const lvl50 = getLevelDifficultyConfig(50);
+  const lvl65 = getLevelDifficultyConfig(65);
+  assert.ok(lvl12.rivalSpeedBonusKmh > lvl1.rivalSpeedBonusKmh, 'difficulty scales with level');
+  assert.ok(lvl50.coinMultiplier > lvl12.coinMultiplier, 'rewards scale into infinite levels');
+  assert.equal(lvl50.tierLabel, 'Maître');
+  assert.equal(lvl65.tierLabel, 'Infini');
+});
+
+test('podium awards 3/2/1 stars for 1st/2nd/3rd and marks 4th+ as defeat (0 stars, levelPassed=false)', () => {
+  assert.equal(getStarsForPosition(1, 'solo', false), 3);
+  assert.equal(getStarsForPosition(2, 'solo', false), 2);
+  assert.equal(getStarsForPosition(3, 'solo', false), 1);
+  assert.equal(getStarsForPosition(4, 'solo', false), 0);
+  assert.equal(getStarsForPosition(6, 'solo', false), 0);
+
+  // Finish race in 4th place -> lost (rejouer)
+  const lostState = createInitialRaceState(null, { mode: 'solo', level: 5 });
+  lostState.phase = 'playing';
+  lostState.trackItems = [];
+  lostState.racers[1].s = TRACK_LENGTH + 30;
+  lostState.racers[2].s = TRACK_LENGTH + 20;
+  lostState.racers[3].s = TRACK_LENGTH + 10;
+  lostState.racers[0].s = TRACK_LENGTH - 1;
+  stepRaceSimulation(lostState, 0.05, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.equal(lostState.phase, 'gameover');
+  assert.equal(lostState.finishSnapshot?.position, 4);
+  assert.equal(lostState.finishSnapshot?.levelPassed, false);
+  assert.equal(lostState.finishSnapshot?.starsEarned, 0);
+
+  // Finish race in 2nd place -> 2 stars and level passed
+  const podiumState = createInitialRaceState(null, { mode: 'solo', level: 14 });
+  podiumState.phase = 'playing';
+  podiumState.trackItems = [];
+  podiumState.racers[1].s = TRACK_LENGTH + 20;
+  podiumState.racers[0].s = TRACK_LENGTH - 1;
+  stepRaceSimulation(podiumState, 0.05, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.equal(podiumState.phase, 'gameover');
+  assert.equal(podiumState.finishSnapshot?.position, 2);
+  assert.equal(podiumState.finishSnapshot?.levelPassed, true);
+  assert.equal(podiumState.finishSnapshot?.starsEarned, 2);
+});
+
+test('Africa terrain map assigns 20 levels per country and gates each new terrain by +32 stars', () => {
+  const t0 = getTerrainByIndex(0);
+  const t1 = getTerrainByIndex(1);
+  const t2 = getTerrainByIndex(2);
+
+  assert.equal(t0.country, 'Afrique · Sahara');
+  assert.equal(t0.levelStart, 1);
+  assert.equal(t0.levelEnd, 20);
+  assert.equal(t0.requiredStars, 0);
+
+  assert.equal(t1.country, 'Maroc');
+  assert.equal(t1.levelStart, 21);
+  assert.equal(t1.levelEnd, 40);
+  assert.equal(t1.requiredStars, 32);
+
+  assert.equal(t2.country, 'Côte d’Ivoire');
+  assert.equal(t2.levelStart, 41);
+  assert.equal(t2.levelEnd, 60);
+  assert.equal(t2.requiredStars, 64);
+
+  assert.equal(getTerrainForLevel(1).index, 0);
+  assert.equal(getTerrainForLevel(20).index, 0);
+  assert.equal(getTerrainForLevel(21).index, 1);
+  assert.equal(getTerrainForLevel(41).index, 2);
+
+  assert.equal(isTerrainUnlocked(0, 0), true);
+  assert.equal(isTerrainUnlocked(1, 31), false);
+  assert.equal(isTerrainUnlocked(1, 32), true);
+  assert.equal(isTerrainUnlocked(2, 63), false);
+  assert.equal(isTerrainUnlocked(2, 64), true);
+
+  const total = getTotalStars({ 1: 3, 2: 2, 3: 1 });
+  assert.equal(total, 6);
+});
+
+test('rivals deploy bombs, turbo boosts, and shields during solo races', () => {
+  const state = createInitialRaceState(null, { mode: 'solo', level: 8, seed: 101 });
+  state.phase = 'playing';
+  state.trackItems = [];
+
+  const player = state.racers[0];
+  const rival = state.racers[1];
+
+  // Put rival directly behind player ready to launch a bomb forward
+  rival.s = player.s - 18;
+  rival.laneX = player.laneX;
+  rival.rivalAbilityTimer = 0.01;
+  rival.rivalBombsAmmo = 3;
+
+  let sawRivalBomb = false;
+  let sawRivalShieldOrBoost = false;
+
+  for (let i = 0; i < 360; i++) {
+    stepRaceSimulation(state, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+    if (state.bombs.some((b) => b.active && !b.ownerIsPlayer)) {
+      sawRivalBomb = true;
+    }
+    if (state.racers.some((r) => !r.isPlayer && (r.shieldTimer > 0 || r.speedBoostTimer > 0))) {
+      sawRivalShieldOrBoost = true;
+    }
+  }
+
+  assert.equal(sawRivalBomb, true, 'rivals should fire bombs onto the track');
+  assert.equal(sawRivalShieldOrBoost, true, 'rivals should activate turbo or shields');
+
+  // Verify player shield blocks an incoming rival bomb
+  player.shieldTimer = 4;
+  player.stunTimer = 0;
+  const speedBeforeBlock = player.speedMps;
+  state.bombs[0] = {
+    id: 99,
+    active: true,
+    ownerIsPlayer: false,
+    s: player.s + 0.4,
+    laneX: player.laneX,
+    speedMps: player.speedMps,
+    life: 2,
+  };
+  stepRaceSimulation(state, 0.02, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.equal(player.shieldTimer, 0, 'player shield absorbs rival bomb');
+  assert.equal(player.stunTimer, 0, 'shielded player avoids bomb stun');
+  assert.ok(player.speedMps >= speedBeforeBlock * 0.9, 'shielded player keeps velocity');
+});
+

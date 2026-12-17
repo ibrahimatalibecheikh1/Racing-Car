@@ -474,6 +474,25 @@ export class DynamicSoundtrackEngine {
     this.triggerNoiseBurst(0.26, 480, 0.28, this.sfxGain);
   }
 
+  public playCountdownBeep(isGo: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isGo ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
+    if (isGo) {
+      osc.frequency.exponentialRampToValueAtTime(1174.66, now + 0.14);
+    }
+    const dur = isGo ? 0.36 : 0.18;
+    gain.gain.setValueAtTime(isGo ? 0.28 : 0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

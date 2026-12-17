@@ -1,4 +1,4 @@
-export type GameMode = 'solo' | 'timetrial';
+export type GameMode = 'solo' | 'timetrial' | 'online';
 export type RimStyle = 'chrome' | 'matte' | 'gold' | 'cyan';
 export type UpgradeKey = 'engine' | 'accel' | 'nitro' | 'bombs';
 export type CarBodyStyle = 'coupe' | 'muscle' | 'gt_aero' | 'hyper' | 'prototype';
@@ -327,24 +327,24 @@ export const TIME_TRIAL_CHALLENGES: TimeTrialChallenge[] = [
   {
     id: 'bronze-sprint',
     title: 'Défi Sprint Viaduc',
-    subtitle: 'Finir sous 00:39.00',
-    targetTimeMs: 39_000,
+    subtitle: 'Finir sous 01:30.00',
+    targetTimeMs: 90_000,
     rewardCoins: 350,
     rewardDiamonds: 5,
   },
   {
     id: 'silver-apex',
     title: 'Défi Trajectoire Argent',
-    subtitle: 'Finir sous 00:35.50',
-    targetTimeMs: 35_500,
+    subtitle: 'Finir sous 01:22.00',
+    targetTimeMs: 82_000,
     rewardCoins: 600,
     rewardDiamonds: 10,
   },
   {
     id: 'gold-supersonic',
     title: 'Défi Chronomètre Or',
-    subtitle: 'Finir sous 00:32.50',
-    targetTimeMs: 32_500,
+    subtitle: 'Finir sous 01:14.00',
+    targetTimeMs: 74_000,
     rewardCoins: 1000,
     rewardDiamonds: 18,
   },
@@ -361,8 +361,8 @@ export const DEFAULT_PROFILE: PlayerProfile = {
   carColorHex: 0xb80e2a,
   accentColorHex: 0x111827,
   rimStyle: 'chrome',
-  flagId: 'racing',
-  customText: 'RC 2027',
+  flagId: 'sn',
+  customText: 'PILOTE 2027',
   customTextColor: '#ffffff',
   upgrades: {
     engine: 1,

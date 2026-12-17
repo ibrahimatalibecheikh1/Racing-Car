@@ -16,9 +16,10 @@ export interface TrackSample {
   curvature: number;
 }
 
-export const TRACK_LENGTH = 2400;
+export const TRACK_LENGTH = 5600;
+export const ONLINE_MAX_TRACK_LENGTH = 29000;
 export const TRACK_RUNOFF_START = -80;
-export const TRACK_RUNOFF_END = 2680;
+export const TRACK_RUNOFF_END = 29600;
 export const ROAD_HALF_WIDTH = 6.2;
 export const CAR_HALF_WIDTH = 1.02;
 export const CAR_HALF_LENGTH = 2.25;

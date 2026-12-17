@@ -10,8 +10,9 @@ import {
 } from './trackMath';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
 import { createSupercarMesh, type CarMeshRig } from './carMesh';
-import { getEquippedCarSpec, getTerrainForLevel, type PlayerProfile } from './profile';
+import { CAR_CATALOG, getEquippedCarSpec, getTerrainForLevel, type PlayerProfile } from './profile';
 import type { RaceWorldState } from './raceEngine';
+import type { OnlinePlayerAppearance } from '../shared/multiplayerTypes';
 
 const _sample: TrackSample = {
   s: 0,
@@ -80,6 +81,7 @@ export interface SkywaySceneController {
   resize: (width: number, height: number) => void;
   setPlayerCarColor: (colorHex: number) => void;
   applyPlayerCustomization: (profile: PlayerProfile) => void;
+  applyRemoteCustomization: (racerIndex: number, appearance: OnlinePlayerAppearance) => void;
   setGarageShowcase: (enabled: boolean, yawRad: number, pitchRad?: number) => void;
   setCameraShakeEnabled: (enabled: boolean) => void;
   dispose: () => void;
@@ -360,10 +362,10 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   // Support Pillars
   const pillarGeo = new THREE.CylinderGeometry(1.1, 1.35, 38, 10);
-  const pillarCount = 55;
+  const pillarCount = 395;
   const pillars = new THREE.InstancedMesh(pillarGeo, concreteMat, pillarCount);
   for (let i = 0; i < pillarCount; i++) {
-    const s = TRACK_RUNOFF_START + i * 50;
+    const s = TRACK_RUNOFF_START + i * 75;
     sampleTrackAt(s, _sample);
     _pos.set(_sample.x, _sample.y - 20.2, _sample.z);
     _quat.identity();
@@ -381,13 +383,13 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.35 });
   const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xffd27d });
 
-  const lampPairs = 46;
+  const lampPairs = 340;
   const lampPoles = new THREE.InstancedMesh(poleGeo, poleMat, lampPairs * 2);
   const lampHeads = new THREE.InstancedMesh(lampHeadGeo, lampHeadMat, lampPairs * 2);
 
   let lampIdx = 0;
   for (let i = 0; i < lampPairs; i++) {
-    const s = -20 + i * 58;
+    const s = -20 + i * 86;
     sampleTrackAt(s, _sample);
     for (const side of [-1, 1]) {
       const lx = _sample.x + _sample.rx * side * (ROAD_HALF_WIDTH + 1.0);
@@ -427,11 +429,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     metalness: 0.68,
   });
 
-  const bldgCount = 170;
+  const bldgCount = 360;
   const buildings = new THREE.InstancedMesh(bldgGeo, bldgMat, bldgCount);
   const bldgPalette = [0x9ec5ff, 0xbfd7ff, 0xffd0b0, 0xa8e0ff, 0xd4c2ff];
   const trackPoints: TrackSample[] = [];
-  for (let s = TRACK_RUNOFF_START; s <= TRACK_RUNOFF_END; s += 20) {
+  for (let s = TRACK_RUNOFF_START; s <= TRACK_RUNOFF_END; s += 40) {
     const pt: TrackSample = { ..._sample };
     sampleTrackAt(s, pt);
     trackPoints.push(pt);
@@ -496,6 +498,131 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   bannerMesh.position.set(0, 7.1, 0);
   gantryGroup.add(gpL, gpR, bannerMesh);
   scene.add(gantryGroup);
+
+  // --- Roadside & Overhead Sponsor Advertising Billboards ---
+  const sideBoardPostGeo = new THREE.BoxGeometry(0.28, 5.4, 0.28);
+  const sideBoardPanelGeo = new THREE.BoxGeometry(5.8, 2.9, 0.22);
+  const sideBoardFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    metalness: 0.72,
+    roughness: 0.34,
+  });
+  const billboardMats = textures.billboardMaps.map(
+    (tex) =>
+      new THREE.MeshBasicMaterial({
+        map: tex,
+      })
+  );
+
+  const sideBoardCount = 24;
+  const sideBoardPosts = new THREE.InstancedMesh(
+    sideBoardPostGeo,
+    sideBoardFrameMat,
+    sideBoardCount * 2
+  );
+  let sbPostIdx = 0;
+  for (let i = 0; i < sideBoardCount; i++) {
+    const s = 120 + i * 1150;
+    if (s > TRACK_RUNOFF_END - 200) break;
+    sampleTrackAt(s, _sample);
+    const side = i % 2 === 0 ? -1 : 1;
+    const lateral = ROAD_HALF_WIDTH + 3.0;
+    const bx = _sample.x + _sample.rx * side * lateral;
+    const by = _sample.y;
+    const bz = _sample.z + _sample.rz * side * lateral;
+    const yaw = -_sample.heading + side * 0.22;
+
+    // Twin steel legs
+    for (const postOffset of [-1.8, 1.8]) {
+      _pos.set(
+        bx + Math.cos(yaw) * postOffset,
+        by + 2.4,
+        bz - Math.sin(yaw) * postOffset
+      );
+      _euler.set(0, yaw, 0);
+      _quat.setFromEuler(_euler);
+      _scale.set(1, 1, 1);
+      _mat4.compose(_pos, _quat, _scale);
+      sideBoardPosts.setMatrixAt(sbPostIdx++, _mat4);
+    }
+
+    // Illuminated sponsor panel
+    const panelMat = billboardMats[i % billboardMats.length];
+    const panel = new THREE.Mesh(sideBoardPanelGeo, panelMat);
+    panel.position.set(bx, by + 4.35, bz);
+    panel.rotation.y = yaw;
+    scene.add(panel);
+  }
+  sideBoardPosts.instanceMatrix.needsUpdate = true;
+  sideBoardPosts.computeBoundingSphere();
+  scene.add(sideBoardPosts);
+
+  // Overhead Highway Portal Billboards (spaced cleanly along circuit)
+  const portalPillarGeo = new THREE.BoxGeometry(0.45, 7.6, 0.55);
+  const portalBannerGeo = new THREE.BoxGeometry(ROAD_HALF_WIDTH * 2 + 1.2, 2.5, 0.35);
+  const portalPositions = [750, 2600, 4400, 8200, 13400, 18600, 24000];
+  portalPositions.forEach((s, idx) => {
+    sampleTrackAt(s, _sample);
+    const pGroup = new THREE.Group();
+    pGroup.position.set(_sample.x, _sample.y, _sample.z);
+    pGroup.rotation.y = -_sample.heading;
+    const pL = new THREE.Mesh(portalPillarGeo, sideBoardFrameMat);
+    pL.position.set(-ROAD_HALF_WIDTH - 0.55, 3.8, 0);
+    const pR = new THREE.Mesh(portalPillarGeo, sideBoardFrameMat);
+    pR.position.set(ROAD_HALF_WIDTH + 0.55, 3.8, 0);
+    const pBanner = new THREE.Mesh(
+      portalBannerGeo,
+      billboardMats[(idx + 1) % billboardMats.length]
+    );
+    pBanner.position.set(0, 6.8, 0);
+    pGroup.add(pL, pR, pBanner);
+    scene.add(pGroup);
+  });
+
+  // --- Roadside Country Flags (Senegal, Ivory Coast, Morocco, Mali, Kenya, South Africa, Egypt, France) ---
+  const roadFlagPoleGeo = new THREE.CylinderGeometry(0.055, 0.07, 4.6, 8);
+  const roadFlagClothGeo = new THREE.PlaneGeometry(2.1, 1.35);
+  const roadFlagMats = textures.roadFlagMaps.map(
+    (tex) =>
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        side: THREE.DoubleSide,
+      })
+  );
+  const roadFlagCount = 38;
+  const roadFlagPoles = new THREE.InstancedMesh(roadFlagPoleGeo, poleMat, roadFlagCount);
+  let rfIdx = 0;
+  for (let i = 0; i < roadFlagCount; i++) {
+    const s = 48 + i * 740;
+    if (s > TRACK_RUNOFF_END - 120) break;
+    sampleTrackAt(s, _sample);
+    const side = i % 2 === 0 ? 1 : -1;
+    const fx = _sample.x + _sample.rx * side * (ROAD_HALF_WIDTH + 1.35);
+    const fy = _sample.y;
+    const fz = _sample.z + _sample.rz * side * (ROAD_HALF_WIDTH + 1.35);
+
+    _pos.set(fx, fy + 2.3, fz);
+    _euler.set(0, -_sample.heading, 0);
+    _quat.setFromEuler(_euler);
+    _scale.set(1, 1, 1);
+    _mat4.compose(_pos, _quat, _scale);
+    roadFlagPoles.setMatrixAt(rfIdx++, _mat4);
+
+    const flagMesh = new THREE.Mesh(
+      roadFlagClothGeo,
+      roadFlagMats[i % roadFlagMats.length]
+    );
+    flagMesh.position.set(
+      fx - _sample.rx * side * 1.05,
+      fy + 3.92,
+      fz - _sample.rz * side * 1.05
+    );
+    flagMesh.rotation.y = -_sample.heading + side * 0.14;
+    scene.add(flagMesh);
+  }
+  roadFlagPoles.instanceMatrix.needsUpdate = true;
+  roadFlagPoles.computeBoundingSphere();
+  scene.add(roadFlagPoles);
 
   // --- Track Interactive Props (Fixed Obstacles, Speed Pads, Shield Pickups, Coins, Road Nitro, Bomb Crates) ---
   const ITEM_POOL_MAX = 48;
@@ -605,11 +732,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   // --- Composite 8-Car Roster ---
   const initialCarSpecs = [
-    { color: 0xb80e2a, accent: 0x111827, flagId: 'racing', isPlayer: true },
-    { color: 0x1d70e8, accent: 0xb6ff2e, flagId: 'it', isPlayer: false },
+    { color: 0xb80e2a, accent: 0x111827, flagId: 'sn', isPlayer: true },
+    { color: 0x1d70e8, accent: 0xb6ff2e, flagId: 'ci', isPlayer: false },
     { color: 0x18a957, accent: 0xffffff, flagId: 'br', isPlayer: false },
     { color: 0xf59e0b, accent: 0x18181b, flagId: 'sn', isPlayer: false },
-    { color: 0x7c3aed, accent: 0x38bdf8, flagId: 'jp', isPlayer: false },
+    { color: 0x7c3aed, accent: 0x38bdf8, flagId: 'ke', isPlayer: false },
     { color: 0xe2e8f0, accent: 0xef4444, flagId: 'fr', isPlayer: false },
     { color: 0x06b6d4, accent: 0xfef08a, flagId: 'ma', isPlayer: false },
     { color: 0x334155, accent: 0xf97316, flagId: 'ml', isPlayer: false },
@@ -699,6 +826,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   function syncFromState(state: RaceWorldState, dt: number, elapsedSec: number) {
     const player = state.racers[state.playerIndex];
+    gantryGroup.visible = state.mode !== 'online';
     const terrain = getTerrainForLevel(state.level);
     if (terrain.index !== activeTerrainIdx) {
       activeTerrainIdx = terrain.index;
@@ -1077,6 +1205,12 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     sunGeo.dispose();
     gantryPillarGeo.dispose();
     bannerGeo.dispose();
+    sideBoardPostGeo.dispose();
+    sideBoardPanelGeo.dispose();
+    portalPillarGeo.dispose();
+    portalBannerGeo.dispose();
+    roadFlagPoleGeo.dispose();
+    roadFlagClothGeo.dispose();
     sparkGeo.dispose();
     obstacleGeo.dispose();
     speedPadGeo.dispose();
@@ -1097,6 +1231,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     sunMat.dispose();
     gantryMat.dispose();
     bannerMat.dispose();
+    sideBoardFrameMat.dispose();
+    billboardMats.forEach((m) => m.dispose());
+    roadFlagMats.forEach((m) => m.dispose());
     sparkMat.dispose();
     obstacleMat.dispose();
     speedPadMat.dispose();
@@ -1133,6 +1270,19 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     rig.setCustomText(profile.customText, profile.customTextColor);
   }
 
+  function applyRemoteCustomization(racerIndex: number, appearance: OnlinePlayerAppearance) {
+    const rig = carRigs[racerIndex];
+    if (!rig) return;
+    const spec = CAR_CATALOG.find((c) => c.id === appearance.carId) ?? CAR_CATALOG[0];
+    rig.bodyMaterial.color.setHex(appearance.colorHex);
+    rig.accentMaterial.color.setHex(appearance.accentHex);
+    rig.setRimStyle(appearance.rimStyle);
+    rig.setWingStyle(spec.wingStyle);
+    rig.setBodyStyle(spec.bodyStyle);
+    rig.setFlag(appearance.flagId);
+    rig.setCustomText(appearance.customText || appearance.username, appearance.customTextColor);
+  }
+
   function setGarageShowcase(enabled: boolean, yawRad: number, pitchRad = 0.24) {
     if (enabled && !garageShowcaseEnabled) {
       currentTurntableYaw = yawRad;
@@ -1154,6 +1304,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     resize,
     setPlayerCarColor,
     applyPlayerCustomization,
+    applyRemoteCustomization,
     setGarageShowcase,
     setCameraShakeEnabled,
     dispose,

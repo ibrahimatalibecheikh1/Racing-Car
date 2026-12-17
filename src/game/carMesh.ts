@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { getFlagSpec, type CarBodyStyle, type CarModelSpec, type RimStyle } from './profile';
+import { type CarBodyStyle, type CarModelSpec, type RimStyle } from './profile';
+import { drawFlagArtwork } from './textures';
 
 export interface CarMeshRig {
   root: THREE.Group;
@@ -38,6 +39,8 @@ let sharedGeos: {
   hoodDecal: THREE.BufferGeometry;
   roofDecal: THREE.BufferGeometry;
   sideDecal: THREE.BufferGeometry;
+  rearPlateDecal: THREE.BufferGeometry;
+  wingDecal: THREE.BufferGeometry;
   mirror: THREE.BufferGeometry;
   exhaust: THREE.BufferGeometry;
   splitter: THREE.BufferGeometry;
@@ -120,13 +123,15 @@ function ensureSharedGeometries() {
 
   const stripe = new THREE.BoxGeometry(0.32, 0.02, 1.45);
 
-  const hoodDecal = new THREE.PlaneGeometry(1.22, 0.44);
+  const hoodDecal = new THREE.PlaneGeometry(1.24, 0.44);
   hoodDecal.rotateX(-Math.PI / 2);
 
-  const roofDecal = new THREE.PlaneGeometry(1.04, 0.36);
+  const roofDecal = new THREE.PlaneGeometry(1.16, 0.4);
   roofDecal.rotateX(-Math.PI / 2);
 
   const sideDecal = new THREE.PlaneGeometry(1.28, 0.32);
+  const rearPlateDecal = new THREE.PlaneGeometry(1.12, 0.23);
+  const wingDecal = new THREE.PlaneGeometry(1.66, 0.3);
 
   const mirror = new THREE.BoxGeometry(0.22, 0.08, 0.13);
 
@@ -138,11 +143,11 @@ function ensureSharedGeometries() {
   const hoodBulge = new THREE.BoxGeometry(0.62, 0.1, 0.92);
   const roofScoop = new THREE.BoxGeometry(0.34, 0.16, 0.62);
 
-  const flagPole = new THREE.CylinderGeometry(0.022, 0.028, 0.95, 8);
-  const flagCloth = new THREE.PlaneGeometry(0.62, 0.38);
+  const flagPole = new THREE.CylinderGeometry(0.025, 0.032, 1.1, 8);
+  const flagCloth = new THREE.PlaneGeometry(0.84, 0.52);
   // Pivot flag cloth on the front edge so it trails rearward (+Z)
   flagCloth.rotateY(Math.PI / 2);
-  flagCloth.translate(0, 0, 0.31);
+  flagCloth.translate(0, 0, 0.42);
 
   const shieldDome = new THREE.IcosahedronGeometry(2.62, 1);
 
@@ -165,6 +170,8 @@ function ensureSharedGeometries() {
     hoodDecal,
     roofDecal,
     sideDecal,
+    rearPlateDecal,
+    wingDecal,
     mirror,
     exhaust,
     splitter,
@@ -176,75 +183,6 @@ function ensureSharedGeometries() {
     shieldDome,
   };
   return sharedGeos;
-}
-
-function drawFlagCanvas(ctx: CanvasRenderingContext2D, flagId: string, w: number, h: number) {
-  const spec = getFlagSpec(flagId);
-  ctx.clearRect(0, 0, w, h);
-
-  if (spec.layout === 'checkered') {
-    const cols = 8;
-    const rows = 5;
-    const cw = w / cols;
-    const ch = h / rows;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
-        ctx.fillRect(c * cw, r * ch, cw + 1, ch + 1);
-      }
-    }
-    ctx.fillStyle = '#dc1e3a';
-    ctx.fillRect(0, 0, 10, h);
-  } else if (spec.layout === 'vertical') {
-    const sw = w / 3;
-    ctx.fillStyle = spec.colors[0];
-    ctx.fillRect(0, 0, sw + 1, h);
-    ctx.fillStyle = spec.colors[1];
-    ctx.fillRect(sw, 0, sw + 1, h);
-    ctx.fillStyle = spec.colors[2];
-    ctx.fillRect(sw * 2, 0, sw + 1, h);
-    if (spec.id === 'sn') {
-      ctx.fillStyle = '#00853f';
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 10, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (spec.layout === 'horizontal') {
-    const sh = h / 3;
-    ctx.fillStyle = spec.colors[0];
-    ctx.fillRect(0, 0, w, sh + 1);
-    ctx.fillStyle = spec.colors[1];
-    ctx.fillRect(0, sh, w, sh + 1);
-    ctx.fillStyle = spec.colors[2];
-    ctx.fillRect(0, sh * 2, w, sh + 1);
-  } else if (spec.layout === 'circle') {
-    ctx.fillStyle = spec.colors[0];
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = spec.colors[1];
-    ctx.beginPath();
-    ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.28, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // diamond (Brazil)
-    ctx.fillStyle = spec.colors[0];
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = spec.colors[1];
-    ctx.beginPath();
-    ctx.moveTo(w / 2, 8);
-    ctx.lineTo(w - 10, h / 2);
-    ctx.lineTo(w / 2, h - 8);
-    ctx.lineTo(10, h / 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = spec.colors[2];
-    ctx.beginPath();
-    ctx.arc(w / 2, h / 2, 14, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(1, 1, w - 2, h - 2);
 }
 
 export function createSupercarMesh(options: {
@@ -400,7 +338,7 @@ export function createSupercarMesh(options: {
 
   const roofDecalMesh = new THREE.Mesh(geos.roofDecal, decalMat);
   roofDecalMesh.position.set(0, 1.135, 0.08);
-  roofDecalMesh.rotation.y = Math.PI;
+  roofDecalMesh.rotation.y = 0;
   roofDecalMesh.visible = false;
   chassisGroup.add(roofDecalMesh);
 
@@ -415,6 +353,17 @@ export function createSupercarMesh(options: {
   rightSideDecalMesh.rotation.y = Math.PI / 2;
   rightSideDecalMesh.visible = false;
   chassisGroup.add(rightSideDecalMesh);
+
+  const rearPlateDecalMesh = new THREE.Mesh(geos.rearPlateDecal, decalMat);
+  rearPlateDecalMesh.position.set(0, 0.45, 2.265);
+  rearPlateDecalMesh.visible = false;
+  chassisGroup.add(rearPlateDecalMesh);
+
+  const wingDecalMesh = new THREE.Mesh(geos.wingDecal, decalMat);
+  wingDecalMesh.position.set(0, 1.09, 2.02);
+  wingDecalMesh.rotation.x = -0.45;
+  wingDecalMesh.visible = false;
+  chassisGroup.add(wingDecalMesh);
 
   // LED Headlights & Taillights
   const headMat = new THREE.MeshStandardMaterial({
@@ -458,11 +407,11 @@ export function createSupercarMesh(options: {
 
   // Rear Car Racing Flag on Sleek Mast
   const flagCanvas = document.createElement('canvas');
-  flagCanvas.width = 128;
-  flagCanvas.height = 80;
+  flagCanvas.width = 192;
+  flagCanvas.height = 128;
   const flagCtx = flagCanvas.getContext('2d');
   if (flagCtx) {
-    drawFlagCanvas(flagCtx, options.flagId ?? 'racing', flagCanvas.width, flagCanvas.height);
+    drawFlagArtwork(flagCtx, options.flagId ?? 'sn', flagCanvas.width, flagCanvas.height);
   }
   const flagTex = new THREE.CanvasTexture(flagCanvas);
   flagTex.colorSpace = THREE.SRGBColorSpace;
@@ -475,11 +424,11 @@ export function createSupercarMesh(options: {
   disposables.push(flagMat);
 
   const flagPoleMesh = new THREE.Mesh(geos.flagPole, chromeMat);
-  flagPoleMesh.position.set(-0.74, 1.25, 1.72);
+  flagPoleMesh.position.set(-0.78, 1.32, 1.72);
   chassisGroup.add(flagPoleMesh);
 
   const flagClothMesh = new THREE.Mesh(geos.flagCloth, flagMat);
-  flagClothMesh.position.set(-0.74, 1.52, 1.72);
+  flagClothMesh.position.set(-0.78, 1.66, 1.72);
   chassisGroup.add(flagClothMesh);
 
   // Protective Shield Energy Bubble (active when shield pickup is active)
@@ -573,18 +522,20 @@ export function createSupercarMesh(options: {
       roofDecalMesh.visible = false;
       leftSideDecalMesh.visible = false;
       rightSideDecalMesh.visible = false;
+      rearPlateDecalMesh.visible = false;
+      wingDecalMesh.visible = false;
       return;
     }
     decalCtx.clearRect(0, 0, decalCanvas.width, decalCanvas.height);
 
-    decalCtx.fillStyle = 'rgba(8, 12, 22, 0.72)';
-    decalCtx.fillRect(24, 34, decalCanvas.width - 48, decalCanvas.height - 68);
+    decalCtx.fillStyle = 'rgba(8, 12, 22, 0.88)';
+    decalCtx.fillRect(16, 24, decalCanvas.width - 32, decalCanvas.height - 48);
     decalCtx.strokeStyle = colorCss;
-    decalCtx.lineWidth = 5;
-    decalCtx.strokeRect(24, 34, decalCanvas.width - 48, decalCanvas.height - 68);
+    decalCtx.lineWidth = 6;
+    decalCtx.strokeRect(16, 24, decalCanvas.width - 32, decalCanvas.height - 48);
 
     decalCtx.fillStyle = colorCss;
-    decalCtx.font = 'italic 900 58px sans-serif';
+    decalCtx.font = 'italic 900 62px sans-serif';
     decalCtx.textAlign = 'center';
     decalCtx.textBaseline = 'middle';
     decalCtx.fillText(trimmed.slice(0, 12), decalCanvas.width / 2, decalCanvas.height / 2 + 2);
@@ -594,6 +545,8 @@ export function createSupercarMesh(options: {
     roofDecalMesh.visible = true;
     leftSideDecalMesh.visible = true;
     rightSideDecalMesh.visible = true;
+    rearPlateDecalMesh.visible = true;
+    wingDecalMesh.visible = true;
   }
 
   function setRimStyle(style: RimStyle) {
@@ -686,7 +639,7 @@ export function createSupercarMesh(options: {
 
   function setFlag(flagId: string) {
     if (!flagCtx) return;
-    drawFlagCanvas(flagCtx, flagId, flagCanvas.width, flagCanvas.height);
+    drawFlagArtwork(flagCtx, flagId, flagCanvas.width, flagCanvas.height);
     flagTex.needsUpdate = true;
   }
 

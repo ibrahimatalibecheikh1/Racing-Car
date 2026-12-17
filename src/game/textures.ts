@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getFlagSpec } from './profile';
 
 export interface ProceduralTextures {
   asphaltMap: THREE.CanvasTexture;
@@ -10,7 +11,109 @@ export interface ProceduralTextures {
   contactShadowMap: THREE.CanvasTexture;
   finishBannerMap: THREE.CanvasTexture;
   skyMap: THREE.CanvasTexture;
+  billboardMaps: THREE.CanvasTexture[];
+  roadFlagMaps: THREE.CanvasTexture[];
   dispose: () => void;
+}
+
+function drawFivePointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+  fillStyle: string
+) {
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function drawFlagArtwork(
+  ctx: CanvasRenderingContext2D,
+  flagId: string,
+  w: number,
+  h: number
+) {
+  const spec = getFlagSpec(flagId);
+  ctx.clearRect(0, 0, w, h);
+
+  if (spec.layout === 'checkered') {
+    const cols = 8;
+    const rows = 5;
+    const cw = w / cols;
+    const ch = h / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
+        ctx.fillRect(c * cw, r * ch, cw + 1, ch + 1);
+      }
+    }
+    ctx.fillStyle = '#dc1e3a';
+    ctx.fillRect(0, 0, Math.max(8, w * 0.08), h);
+  } else if (spec.layout === 'vertical') {
+    const sw = w / 3;
+    ctx.fillStyle = spec.colors[0];
+    ctx.fillRect(0, 0, sw + 1, h);
+    ctx.fillStyle = spec.colors[1];
+    ctx.fillRect(sw, 0, sw + 1, h);
+    ctx.fillStyle = spec.colors[2];
+    ctx.fillRect(sw * 2, 0, sw + 1, h);
+    if (spec.id === 'sn') {
+      drawFivePointStar(ctx, w / 2, h / 2, Math.min(w, h) * 0.22, Math.min(w, h) * 0.09, '#00853f');
+    }
+  } else if (spec.layout === 'horizontal') {
+    const sh = h / 3;
+    ctx.fillStyle = spec.colors[0];
+    ctx.fillRect(0, 0, w, sh + 1);
+    ctx.fillStyle = spec.colors[1];
+    ctx.fillRect(0, sh, w, sh + 1);
+    ctx.fillStyle = spec.colors[2];
+    ctx.fillRect(0, sh * 2, w, sh + 1);
+    if (spec.id === 'eg') {
+      ctx.fillStyle = '#d4af37';
+      ctx.fillRect(w * 0.45, h * 0.39, w * 0.1, h * 0.22);
+    }
+  } else if (spec.layout === 'circle') {
+    ctx.fillStyle = spec.colors[0];
+    ctx.fillRect(0, 0, w, h);
+    if (spec.id === 'ma') {
+      drawFivePointStar(ctx, w / 2, h / 2, Math.min(w, h) * 0.28, Math.min(w, h) * 0.12, '#006233');
+    } else {
+      ctx.fillStyle = spec.colors[1];
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = spec.colors[0];
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = spec.colors[1];
+    ctx.beginPath();
+    ctx.moveTo(w / 2, h * 0.1);
+    ctx.lineTo(w * 0.9, h / 2);
+    ctx.lineTo(w / 2, h * 0.9);
+    ctx.lineTo(w * 0.1, h / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = spec.colors[2];
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = Math.max(2, w * 0.015);
+  ctx.strokeRect(1, 1, w - 2, h - 2);
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextures {
@@ -251,6 +354,126 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const skyMap = new THREE.CanvasTexture(skyCanvas);
   skyMap.colorSpace = THREE.SRGBColorSpace;
 
+  // 8. Roadside & Portal Racing Billboards (5 high-contrast sponsor panels)
+  const billboardConfigs: Array<{
+    bg1: string;
+    bg2: string;
+    accent: string;
+    tag: string;
+    title: string;
+    sub: string;
+  }> = [
+    {
+      bg1: '#052e16',
+      bg2: '#0f172a',
+      accent: '#facc15',
+      tag: 'GRAND PRIX AFRIQUE',
+      title: 'DAKAR APEX 2027',
+      sub: 'SÉNÉGAL · CIRCUIT OFFICIEL',
+    },
+    {
+      bg1: '#0c1b33',
+      bg2: '#1e1b4b',
+      accent: '#38bdf8',
+      tag: 'SPONSOR OFFICIEL',
+      title: 'SAHARA TURBO',
+      sub: 'NITRO PRO · +340 KM/H',
+    },
+    {
+      bg1: '#450a0a',
+      bg2: '#18181b',
+      accent: '#ef4444',
+      tag: 'RACING CAR 2027',
+      title: 'ATLAS GP · MAROC',
+      sub: 'PODIUM TOP 3 REQUIS',
+    },
+    {
+      bg1: '#172554',
+      bg2: '#090d16',
+      accent: '#f97316',
+      tag: 'MOTORSPORT CLUB',
+      title: 'ABIDJAN VELOCE',
+      sub: 'CÔTE D’IVOIRE · V12 GT',
+    },
+    {
+      bg1: '#1c1917',
+      bg2: '#0f172a',
+      accent: '#10b981',
+      tag: 'CHAMPIONNAT 2027',
+      title: 'RACING CAR 2027',
+      sub: 'TURBO · BOUCLIER · BOMBES',
+    },
+  ];
+
+  const billboardMaps = billboardConfigs.map((cfg) => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+
+    const grad = ctx.createLinearGradient(0, 0, 512, 256);
+    grad.addColorStop(0, cfg.bg1);
+    grad.addColorStop(1, cfg.bg2);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Diagonal racing stripes
+    ctx.fillStyle = cfg.accent;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.moveTo(0, 256);
+    ctx.lineTo(130, 0);
+    ctx.lineTo(185, 0);
+    ctx.lineTo(55, 256);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Outer frame
+    ctx.strokeStyle = cfg.accent;
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, 496, 240);
+
+    // Top tag bar
+    ctx.fillStyle = cfg.accent;
+    ctx.fillRect(36, 28, 250, 32);
+    ctx.fillStyle = '#090d16';
+    ctx.font = '900 18px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cfg.tag, 48, 44);
+
+    // Main title
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 900 44px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(cfg.title, 256, 134);
+
+    // Subtitle
+    ctx.fillStyle = cfg.accent;
+    ctx.font = '800 22px sans-serif';
+    ctx.fillText(cfg.sub, 256, 198);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  });
+
+  // 9. Roadside Country Flag Textures (Senegal first, plus Ivory Coast, Morocco, Mali, Kenya, South Africa, Egypt, France)
+  const roadFlagIds = ['sn', 'ci', 'ma', 'ml', 'ke', 'za', 'eg', 'fr'];
+  const roadFlagMaps = roadFlagIds.map((id) => {
+    const fc = document.createElement('canvas');
+    fc.width = 192;
+    fc.height = 128;
+    const fctx2 = fc.getContext('2d')!;
+    drawFlagArtwork(fctx2, id, fc.width, fc.height);
+    const tex = new THREE.CanvasTexture(fc);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    return tex;
+  });
+
   return {
     asphaltMap,
     asphaltRoughness,
@@ -261,6 +484,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     contactShadowMap,
     finishBannerMap,
     skyMap,
+    billboardMaps,
+    roadFlagMaps,
     dispose: () => {
       asphaltMap.dispose();
       asphaltRoughness.dispose();
@@ -271,6 +496,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       contactShadowMap.dispose();
       finishBannerMap.dispose();
       skyMap.dispose();
+      billboardMaps.forEach((t) => t.dispose());
+      roadFlagMaps.forEach((t) => t.dispose());
     },
   };
 }

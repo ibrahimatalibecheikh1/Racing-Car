@@ -1,6 +1,7 @@
 import {
   CAR_HALF_LENGTH,
   CAR_HALF_WIDTH,
+  ONLINE_MAX_TRACK_LENGTH,
   ROAD_HALF_WIDTH,
   TRACK_LENGTH,
   sampleTrackAt,
@@ -16,6 +17,10 @@ import {
   type GameMode,
   type PlayerProfile,
 } from './profile';
+import type {
+  OnlinePlayerSummary,
+  OnlineStandingEntry,
+} from '../shared/multiplayerTypes';
 
 export type GamePhase = 'loading' | 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -49,6 +54,7 @@ export interface RacerState {
   id: string;
   name: string;
   isPlayer: boolean;
+  isRemoteHuman?: boolean;
   colorHex: number;
   accentHex: number;
   flagId: string;
@@ -86,12 +92,16 @@ export interface RaceEvent {
     | 'shield_pickup'
     | 'shield_block'
     | 'bomb_launch'
+    | 'bomb_hit_remote'
     | 'bomb_pickup'
-    | 'explosion';
+    | 'explosion'
+    | 'countdown_tick'
+    | 'countdown_go';
   x: number;
   s: number;
   laneX: number;
   intensity: number; // 0..1
+  targetId?: string;
 }
 
 export interface RaceSnapshot {
@@ -115,6 +125,7 @@ export interface RaceSnapshot {
   bombsHit: number;
   isNewBest: boolean;
   bestTimeMs: number | null;
+  onlineStandings?: OnlineStandingEntry[];
 }
 
 export interface RaceInput {
@@ -133,7 +144,10 @@ export interface RaceWorldState {
   tierLabel: string;
   challengeId: string | null;
   elapsedMs: number;
+  onlineDurationMs: number;
+  onlineRemainingMs: number;
   countdownSec: number;
+  goBannerTimer: number;
   racers: RacerState[];
   playerIndex: number;
   playerPosition: number;
@@ -174,10 +188,10 @@ const SOLO_ROSTER: Array<{
   baseKmh: number;
   aiStyle: RacerState['aiStyle'];
 }> = [
-  { name: 'Veloce Blu', colorHex: 0x1d70e8, accentHex: 0xb6ff2e, flagId: 'it', startS: 44, startLane: -2.1, baseKmh: 218, aiStyle: 'sweeper' },
+  { name: 'Veloce Blu', colorHex: 0x1d70e8, accentHex: 0xb6ff2e, flagId: 'ci', startS: 44, startLane: -2.1, baseKmh: 218, aiStyle: 'sweeper' },
   { name: 'Verde Corsa', colorHex: 0x18a957, accentHex: 0xffffff, flagId: 'br', startS: 48, startLane: 2.1, baseKmh: 222, aiStyle: 'blocker' },
   { name: 'Solstice V8', colorHex: 0xf59e0b, accentHex: 0x18181b, flagId: 'sn', startS: 96, startLane: -1.6, baseKmh: 228, aiStyle: 'sprinter' },
-  { name: 'Kurogane RS', colorHex: 0x7c3aed, accentHex: 0x38bdf8, flagId: 'jp', startS: 144, startLane: 1.8, baseKmh: 233, aiStyle: 'sweeper' },
+  { name: 'Kurogane RS', colorHex: 0x7c3aed, accentHex: 0x38bdf8, flagId: 'ke', startS: 144, startLane: 1.8, baseKmh: 233, aiStyle: 'sweeper' },
   { name: 'Titane Apex', colorHex: 0xe2e8f0, accentHex: 0xef4444, flagId: 'fr', startS: 192, startLane: 0.0, baseKmh: 238, aiStyle: 'sprinter' },
   { name: 'Azur Drift', colorHex: 0x06b6d4, accentHex: 0xfef08a, flagId: 'ma', startS: 14, startLane: 2.4, baseKmh: 210, aiStyle: 'steady' },
   { name: 'Obsidienne', colorHex: 0x334155, accentHex: 0xf97316, flagId: 'ml', startS: 8, startLane: -2.4, baseKmh: 206, aiStyle: 'steady' },
@@ -220,8 +234,9 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
   const lanes = [-3.3, -1.2, 1.2, 3.3];
 
   const stepMeters = Math.max(34, 48 - Math.floor((level - 1) * 0.8));
+  const maxItemS = mode === 'online' ? ONLINE_MAX_TRACK_LENGTH - 150 : TRACK_LENGTH - 110;
 
-  for (let s = 68; s < TRACK_LENGTH - 110; s += stepMeters) {
+  for (let s = 68; s < maxItemS; s += stepMeters) {
     const laneIdx = Math.floor(rand() * lanes.length);
     const laneX = lanes[laneIdx];
     const roll = rand();
@@ -265,6 +280,10 @@ export interface CreateRaceOptions {
   challengeId?: string | null;
   profile?: PlayerProfile;
   seed?: number;
+  countdownSec?: number;
+  onlinePlayers?: OnlinePlayerSummary[];
+  localOnlinePlayerId?: string;
+  onlineDurationMs?: number;
 }
 
 export function createInitialRaceState(
@@ -275,6 +294,8 @@ export function createInitialRaceState(
   const profile = options.profile ?? DEFAULT_PROFILE;
   const level = Math.max(1, options.level ?? profile.currentLevel ?? 1);
   const diff = getLevelDifficultyConfig(level);
+  const initialCountdownSec = Math.max(0, options.countdownSec ?? 0);
+  const onlineDurationMs = Math.max(60_000, options.onlineDurationMs ?? 120_000);
 
   const challengeId =
     mode === 'timetrial'
@@ -283,65 +304,132 @@ export function createInitialRaceState(
   const stats = getCarPerformanceStats(profile);
   const maxNitro = stats.maxNitroCapacity;
 
-  const playerRacer: RacerState = {
-    id: 'player',
-    name: profile.username || 'PILOTE_2027',
-    isPlayer: true,
-    colorHex: profile.carColorHex,
-    accentHex: profile.accentColorHex,
-    flagId: profile.flagId,
-    s: 22,
-    laneX: 0,
-    speedMps: 140 / MPS_TO_KMH,
-    lateralVel: 0,
-    steerAngle: 0,
-    bodyRoll: 0,
-    baseTargetSpeedMps: (242 + stats.topSpeedBonusKmh) / MPS_TO_KMH,
-    aiStyle: 'steady',
-    aiLaneTarget: 0,
-    aiLaneTimer: 0,
-    rivalAbilityTimer: 0,
-    rivalBombsAmmo: 0,
-    scrapeCooldown: 0,
-    obstacleHitCooldown: 0,
-    hitFlashTimer: 0,
-    shieldTimer: 0,
-    speedBoostTimer: 0,
-    stunTimer: 0,
-  };
+  let playerRacer: RacerState;
+  let rivals: RacerState[];
 
-  const rivals: RacerState[] =
-    mode === 'timetrial'
-      ? []
-      : SOLO_ROSTER.map((r, idx) => {
-          const scaledBaseKmh = r.baseKmh + diff.rivalSpeedBonusKmh;
-          return {
-            id: `rival-${idx}`,
-            name: r.name,
-            isPlayer: false,
-            colorHex: r.colorHex,
-            accentHex: r.accentHex,
-            flagId: r.flagId,
-            s: r.startS,
-            laneX: r.startLane,
-            speedMps: (scaledBaseKmh * 0.72) / MPS_TO_KMH,
-            lateralVel: 0,
-            steerAngle: 0,
-            bodyRoll: 0,
-            baseTargetSpeedMps: scaledBaseKmh / MPS_TO_KMH,
-            aiStyle: r.aiStyle,
-            aiLaneTarget: r.startLane,
-            aiLaneTimer: 1.5 + idx * 0.4,
-            rivalAbilityTimer: 2.8 + idx * 1.15,
-            rivalBombsAmmo: 2 + Math.floor((level - 1) / 4),
-            scrapeCooldown: 0,
-            obstacleHitCooldown: 0,
-            hitFlashTimer: 0,
-            shieldTimer: 0,
-            speedBoostTimer: 0,
-            stunTimer: 0,
-          };
-        });
+  if (mode === 'online') {
+    const roster = options.onlinePlayers ?? [];
+    const localSummary =
+      roster.find((p) => p.id === options.localOnlinePlayerId) ?? roster[0];
+
+    playerRacer = {
+      id: localSummary?.id ?? options.localOnlinePlayerId ?? 'player',
+      name: localSummary?.appearance.username ?? (profile.username || 'PILOTE_2027'),
+      isPlayer: true,
+      isRemoteHuman: false,
+      colorHex: localSummary?.appearance.colorHex ?? profile.carColorHex,
+      accentHex: localSummary?.appearance.accentHex ?? profile.accentColorHex,
+      flagId: localSummary?.appearance.flagId ?? profile.flagId,
+      s: localSummary?.s ?? 22,
+      laneX: localSummary?.laneX ?? 0,
+      speedMps: initialCountdownSec > 0 ? 0 : 140 / MPS_TO_KMH,
+      lateralVel: 0,
+      steerAngle: 0,
+      bodyRoll: 0,
+      baseTargetSpeedMps: (242 + stats.topSpeedBonusKmh) / MPS_TO_KMH,
+      aiStyle: 'steady',
+      aiLaneTarget: 0,
+      aiLaneTimer: 0,
+      rivalAbilityTimer: 0,
+      rivalBombsAmmo: 0,
+      scrapeCooldown: 0,
+      obstacleHitCooldown: 0,
+      hitFlashTimer: 0,
+      shieldTimer: 0,
+      speedBoostTimer: 0,
+      stunTimer: 0,
+    };
+
+    rivals = roster
+      .filter((p) => p.id !== playerRacer.id)
+      .map((p) => ({
+        id: p.id,
+        name: p.appearance.username,
+        isPlayer: false,
+        isRemoteHuman: true,
+        colorHex: p.appearance.colorHex,
+        accentHex: p.appearance.accentHex,
+        flagId: p.appearance.flagId,
+        s: p.s,
+        laneX: p.laneX,
+        speedMps: p.speedMps,
+        lateralVel: 0,
+        steerAngle: p.steerAngle,
+        bodyRoll: p.bodyRoll,
+        baseTargetSpeedMps: 242 / MPS_TO_KMH,
+        aiStyle: 'steady',
+        aiLaneTarget: p.laneX,
+        aiLaneTimer: 0,
+        rivalAbilityTimer: 0,
+        rivalBombsAmmo: 0,
+        scrapeCooldown: 0,
+        obstacleHitCooldown: 0,
+        hitFlashTimer: 0,
+        shieldTimer: p.shieldActive ? 1.0 : 0,
+        speedBoostTimer: p.speedBoostActive || p.isBoosting ? 1.0 : 0,
+        stunTimer: p.stunned ? 1.0 : 0,
+      }));
+  } else {
+    playerRacer = {
+      id: 'player',
+      name: profile.username || 'PILOTE_2027',
+      isPlayer: true,
+      colorHex: profile.carColorHex,
+      accentHex: profile.accentColorHex,
+      flagId: profile.flagId,
+      s: 22,
+      laneX: 0,
+      speedMps: initialCountdownSec > 0 ? 0 : 140 / MPS_TO_KMH,
+      lateralVel: 0,
+      steerAngle: 0,
+      bodyRoll: 0,
+      baseTargetSpeedMps: (242 + stats.topSpeedBonusKmh) / MPS_TO_KMH,
+      aiStyle: 'steady',
+      aiLaneTarget: 0,
+      aiLaneTimer: 0,
+      rivalAbilityTimer: 0,
+      rivalBombsAmmo: 0,
+      scrapeCooldown: 0,
+      obstacleHitCooldown: 0,
+      hitFlashTimer: 0,
+      shieldTimer: 0,
+      speedBoostTimer: 0,
+      stunTimer: 0,
+    };
+
+    rivals =
+      mode === 'timetrial'
+        ? []
+        : SOLO_ROSTER.map((r, idx) => {
+            const scaledBaseKmh = r.baseKmh + diff.rivalSpeedBonusKmh;
+            return {
+              id: `rival-${idx}`,
+              name: r.name,
+              isPlayer: false,
+              colorHex: r.colorHex,
+              accentHex: r.accentHex,
+              flagId: r.flagId,
+              s: r.startS,
+              laneX: r.startLane,
+              speedMps: initialCountdownSec > 0 ? 0 : (scaledBaseKmh * 0.72) / MPS_TO_KMH,
+              lateralVel: 0,
+              steerAngle: 0,
+              bodyRoll: 0,
+              baseTargetSpeedMps: scaledBaseKmh / MPS_TO_KMH,
+              aiStyle: r.aiStyle,
+              aiLaneTarget: r.startLane,
+              aiLaneTimer: 1.5 + idx * 0.4,
+              rivalAbilityTimer: 2.8 + idx * 1.15,
+              rivalBombsAmmo: 2 + Math.floor((level - 1) / 4),
+              scrapeCooldown: 0,
+              obstacleHitCooldown: 0,
+              hitFlashTimer: 0,
+              shieldTimer: 0,
+              speedBoostTimer: 0,
+              stunTimer: 0,
+            };
+          });
+  }
 
   const racers = [playerRacer, ...rivals];
   const pos = computePlayerPosition(racers, 0);
@@ -351,10 +439,13 @@ export function createInitialRaceState(
     phase: 'title',
     mode,
     level,
-    tierLabel: diff.tierLabel,
+    tierLabel: mode === 'online' ? 'Amis En Ligne' : diff.tierLabel,
     challengeId,
     elapsedMs: 0,
-    countdownSec: 0,
+    onlineDurationMs,
+    onlineRemainingMs: onlineDurationMs,
+    countdownSec: initialCountdownSec,
+    goBannerTimer: 0,
     racers,
     playerIndex: 0,
     playerPosition: pos,
@@ -362,7 +453,7 @@ export function createInitialRaceState(
     maxNitro,
     isBoosting: false,
     isDrafting: false,
-    topSpeedKmh: 140,
+    topSpeedKmh: initialCountdownSec > 0 ? 0 : 140,
     overtakes: 0,
     prevPosition: pos,
     cameraTrauma: 0,
@@ -422,7 +513,7 @@ export function stepTitleCruise(state: RaceWorldState, rawDt: number): void {
     r.s += r.speedMps * dt;
     if (r.s > TRACK_LENGTH - 250) {
       for (const car of state.racers) {
-        car.s -= 1800;
+        car.s -= TRACK_LENGTH - 500;
       }
     }
     sampleTrackAt(r.s, _scratchSample);
@@ -459,12 +550,55 @@ export function stepRaceSimulation(
     if (r.stunTimer > 0) r.stunTimer = Math.max(0, r.stunTimer - dt);
   }
 
+  if (state.countdownSec > 0) {
+    const prevCeil = Math.ceil(state.countdownSec);
+    state.countdownSec = Math.max(0, state.countdownSec - dt);
+    const nextCeil = Math.ceil(state.countdownSec);
+
+    for (let i = 0; i < state.racers.length; i++) {
+      state.racers[i].speedMps = 0;
+    }
+
+    if (nextCeil !== prevCeil) {
+      const p = state.racers[state.playerIndex];
+      if (nextCeil >= 1) {
+        state.events.push({
+          type: 'countdown_tick',
+          x: 0,
+          s: p.s,
+          laneX: p.laneX,
+          intensity: nextCeil,
+        });
+      } else {
+        state.goBannerTimer = 0.9;
+        for (let i = 0; i < state.racers.length; i++) {
+          state.racers[i].speedMps = 18;
+        }
+        state.events.push({
+          type: 'countdown_go',
+          x: 0,
+          s: p.s,
+          laneX: p.laneX,
+          intensity: 1,
+        });
+      }
+    }
+    return;
+  }
+
+  if (state.goBannerTimer > 0) {
+    state.goBannerTimer = Math.max(0, state.goBannerTimer - dt);
+  }
+
   if (state.hitstopTimer > 0) {
     state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
     return;
   }
 
   state.elapsedMs += dt * 1000;
+  if (state.mode === 'online') {
+    state.onlineRemainingMs = Math.max(0, state.onlineRemainingMs - dt * 1000);
+  }
 
   const player = state.racers[state.playerIndex];
   sampleTrackAt(player.s, _scratchSample);
@@ -720,11 +854,16 @@ export function stepRaceSimulation(
     }
   }
 
-  // Update Rival AI racers (including rival Turbos, Shields, and Bombs)
+  // Update Rival racers (Remote Humans dead-reckon cleanly; AI only runs in offline solo mode)
   for (let i = 0; i < state.racers.length; i++) {
     if (i === state.playerIndex) continue;
     const rival = state.racers[i];
     sampleTrackAt(rival.s, _scratchSample);
+
+    if (rival.isRemoteHuman) {
+      rival.s += rival.speedMps * dt;
+      continue;
+    }
 
     // Rival AI tactical abilities: Bomb launch, Turbo burst, and Shield activation
     if (rival.stunTimer <= 0 && rival.s > 36 && rival.s < TRACK_LENGTH - 90) {
@@ -854,7 +993,8 @@ export function stepRaceSimulation(
     const bomb = state.bombs[b];
     if (!bomb.active) continue;
     bomb.life -= dt;
-    if (bomb.life <= 0 || bomb.s > TRACK_LENGTH + 40 || bomb.s < -20) {
+    const maxSBound = state.mode === 'online' ? ONLINE_MAX_TRACK_LENGTH : TRACK_LENGTH;
+    if (bomb.life <= 0 || bomb.s > maxSBound + 40 || bomb.s < -20) {
       bomb.active = false;
       continue;
     }
@@ -904,6 +1044,16 @@ export function stepRaceSimulation(
               laneX: r.laneX,
               intensity: 1,
             });
+            if (r.isRemoteHuman) {
+              state.events.push({
+                type: 'bomb_hit_remote',
+                x: 0,
+                s: r.s,
+                laneX: r.laneX,
+                intensity: 1,
+                targetId: r.id,
+              });
+            }
           }
           break;
         }
@@ -1038,8 +1188,8 @@ export function stepRaceSimulation(
   state.prevPosition = newPos;
   state.playerPosition = newPos;
 
-  // Check finish line
-  if (player.s >= TRACK_LENGTH) {
+  // Check finish line (offline solo & timetrial only; online finishes via server timer)
+  if (state.mode !== 'online' && player.s >= TRACK_LENGTH) {
     const finishTimeMs = Math.round(state.elapsedMs);
     const isNewBest = state.bestTimeMs === null || finishTimeMs < state.bestTimeMs;
     const nextBest = isNewBest ? finishTimeMs : state.bestTimeMs;
@@ -1105,4 +1255,134 @@ export function stepRaceSimulation(
       intensity: 1,
     });
   }
+}
+
+export function syncOnlineRemoteRacers(
+  state: RaceWorldState,
+  players: readonly OnlinePlayerSummary[],
+  remainingMs: number,
+  countdownRemainingMs: number
+): void {
+  if (state.mode !== 'online') return;
+  state.onlineRemainingMs = Math.max(0, remainingMs);
+  if (countdownRemainingMs > 0) {
+    state.countdownSec = Math.min(state.countdownSec, countdownRemainingMs / 1000);
+  }
+
+  const player = state.racers[state.playerIndex];
+  for (const remote of players) {
+    if (remote.id === player.id) continue;
+    const racer = state.racers.find((r) => r.id === remote.id);
+    if (!racer) continue;
+
+    // Smoothly reconcile s/laneX while preventing big backward snaps
+    const ds = remote.s - racer.s;
+    if (Math.abs(ds) > 18) {
+      racer.s = remote.s;
+    } else {
+      racer.s += ds * 0.45;
+    }
+    racer.laneX += (remote.laneX - racer.laneX) * 0.45;
+    racer.speedMps = remote.speedMps;
+    racer.steerAngle = remote.steerAngle;
+    racer.bodyRoll = remote.bodyRoll;
+    racer.shieldTimer = remote.shieldActive ? Math.max(racer.shieldTimer, 0.8) : 0;
+    racer.speedBoostTimer = remote.speedBoostActive || remote.isBoosting ? Math.max(racer.speedBoostTimer, 0.4) : 0;
+    racer.stunTimer = remote.stunned ? Math.max(racer.stunTimer, 0.8) : 0;
+  }
+
+  const newPos = computePlayerPosition(state.racers, state.playerIndex);
+  state.playerPosition = newPos;
+}
+
+export function spawnRemoteOnlineBomb(
+  state: RaceWorldState,
+  fromPlayerId: string,
+  s: number,
+  laneX: number,
+  speedMps: number
+): void {
+  if (state.mode !== 'online') return;
+  const player = state.racers[state.playerIndex];
+  if (fromPlayerId === player.id) return;
+  const slot = state.bombs.find((b) => !b.active);
+  if (!slot) return;
+  slot.active = true;
+  slot.ownerIsPlayer = false;
+  slot.s = s;
+  slot.laneX = laneX;
+  slot.speedMps = speedMps;
+  slot.life = 3.2;
+}
+
+export function applyRemoteBombStruck(
+  state: RaceWorldState,
+  _fromPlayerId: string,
+  targetPlayerId: string
+): boolean {
+  if (state.mode !== 'online') return false;
+  const player = state.racers[state.playerIndex];
+  if (targetPlayerId !== player.id) return false;
+
+  if (player.shieldTimer > 0) {
+    player.shieldTimer = 0;
+    player.hitFlashTimer = 0.14;
+    state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.25);
+    return false;
+  }
+
+  const retention = 0.6 + state.playerReliabilityFactor * 0.16;
+  player.speedMps = Math.max(24, player.speedMps * retention);
+  player.hitFlashTimer = 0.24;
+  player.stunTimer = 1.4;
+  state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.72);
+  state.hitstopTimer = 0.045;
+  return true;
+}
+
+export function finalizeOnlineRaceState(
+  state: RaceWorldState,
+  standings: readonly OnlineStandingEntry[]
+): RaceSnapshot {
+  state.phase = 'gameover';
+  state.isBoosting = false;
+  state.onlineRemainingMs = 0;
+
+  const localPlayer = state.racers[state.playerIndex];
+  const myEntry = standings.find((e) => e.playerId === localPlayer.id);
+  const position = myEntry ? myEntry.position : computePlayerPosition(state.racers, state.playerIndex);
+  const totalRacers = Math.max(1, standings.length || state.racers.length);
+  const starsEarned = position === 1 ? 3 : position === 2 ? 2 : position === 3 ? 1 : 0;
+  const levelPassed = position === 1 || (totalRacers >= 3 && position <= 2);
+
+  const rewardCoins = state.coinsCollected + Math.max(160, (totalRacers - position + 2) * 140);
+  const rewardDiamonds = position === 1 ? 8 : position === 2 ? 4 : position === 3 ? 2 : 1;
+
+  const snap: RaceSnapshot = {
+    mode: 'online',
+    level: 1,
+    terrainIndex: 0,
+    terrainCountry: 'Multijoueur Amis',
+    tierLabel: 'En Ligne',
+    levelPassed,
+    starsEarned,
+    challengeId: null,
+    challengePassed: position === 1,
+    position,
+    totalRacers,
+    finishTimeMs: state.onlineDurationMs,
+    topSpeedKmh: Math.round(state.topSpeedKmh),
+    overtakes: state.overtakes,
+    coinsCollected: state.coinsCollected,
+    rewardCoins,
+    rewardDiamonds,
+    bombsHit: state.bombsHit,
+    isNewBest: false,
+    bestTimeMs: state.bestTimeMs,
+    onlineStandings: [...standings],
+  };
+
+  state.finishSnapshot = snap;
+  state.playerPosition = position;
+  return snap;
 }

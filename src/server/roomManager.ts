@@ -1,0 +1,482 @@
+import {
+  ALLOWED_ROOM_DURATIONS,
+  MAX_ROOM_PLAYERS,
+  MIN_START_PLAYERS,
+  type OnlinePlayerAppearance,
+  type OnlinePlayerSummary,
+  type OnlineStandingEntry,
+  type RoomDurationMinutes,
+  type RoomPhase,
+  type RoomStatePayload,
+} from '../shared/multiplayerTypes.ts';
+
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const VALID_RIM_STYLES = new Set(['chrome', 'matte', 'gold', 'cyan']);
+
+export interface InternalPlayerRecord {
+  id: string;
+  slotIndex: number;
+  appearance: OnlinePlayerAppearance;
+  s: number;
+  laneX: number;
+  speedMps: number;
+  steerAngle: number;
+  bodyRoll: number;
+  isBoosting: boolean;
+  shieldActive: boolean;
+  speedBoostActive: boolean;
+  stunned: boolean;
+  topSpeedKmh: number;
+  bombsHit: number;
+  connected: boolean;
+}
+
+export interface InternalRoom {
+  code: string;
+  hostId: string;
+  phase: RoomPhase;
+  durationMinutes: RoomDurationMinutes;
+  seed: number;
+  countdownMs: number;
+  raceStartAtMs: number;
+  raceEndAtMs: number;
+  players: InternalPlayerRecord[];
+  lastStandings: OnlineStandingEntry[];
+}
+
+export function normalizeRoomCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+}
+
+export function sanitizeDurationMinutes(raw: unknown): RoomDurationMinutes {
+  if (typeof raw === 'number' && ALLOWED_ROOM_DURATIONS.includes(raw as RoomDurationMinutes)) {
+    return raw as RoomDurationMinutes;
+  }
+  return 2;
+}
+
+export function sanitizeAppearance(raw: Partial<OnlinePlayerAppearance> | null | undefined): OnlinePlayerAppearance {
+  const cleanStr = (val: unknown, maxLen: number, fallback: string) => {
+    if (typeof val !== 'string') return fallback;
+    const stripped = val.replace(/[^\p{L}\p{N}_\- ]/gu, '').trim().slice(0, maxLen).toUpperCase();
+    return stripped || fallback;
+  };
+  const safeColor = (val: unknown, fallback: number) =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.min(0xffffff, Math.floor(val))) : fallback;
+
+  const rimRaw = typeof raw?.rimStyle === 'string' && VALID_RIM_STYLES.has(raw.rimStyle) ? raw.rimStyle : 'chrome';
+  const textColorRaw =
+    typeof raw?.customTextColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.customTextColor)
+      ? raw.customTextColor
+      : '#ffffff';
+
+  return {
+    username: cleanStr(raw?.username, 16, 'PILOTE_2027'),
+    carId: typeof raw?.carId === 'string' ? raw.carId.slice(0, 24) : 'veloce-gt',
+    colorHex: safeColor(raw?.colorHex, 0xb80e2a),
+    accentHex: safeColor(raw?.accentHex, 0x111827),
+    rimStyle: rimRaw as OnlinePlayerAppearance['rimStyle'],
+    flagId: typeof raw?.flagId === 'string' ? raw.flagId.replace(/[^a-z0-9_-]/gi, '').slice(0, 12) || 'sn' : 'sn',
+    customText: typeof raw?.customText === 'string' ? raw.customText.replace(/[^\p{L}\p{N}\-_ ]/gu, '').trim().slice(0, 12).toUpperCase() : 'PILOTE 2027',
+    customTextColor: textColorRaw,
+  };
+}
+
+function clampFinite(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+export class RoomManager {
+  private rooms = new Map<string, InternalRoom>();
+  private clientRoomMap = new Map<string, string>();
+
+  private generateUniqueCode(): string {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      let code = '';
+      for (let i = 0; i < 6; i++) {
+        code += ROOM_CODE_ALPHABET[Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)];
+      }
+      if (!this.rooms.has(code)) return code;
+    }
+    return `RC${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  }
+
+  private getStartGridPos(slotIndex: number): { s: number; laneX: number } {
+    const laneSlots = [-3.0, 3.0, -1.2, 1.2, 0.0];
+    const rowOffsets = [22, 22, 14, 14, 6];
+    return {
+      s: rowOffsets[slotIndex % rowOffsets.length],
+      laneX: laneSlots[slotIndex % laneSlots.length],
+    };
+  }
+
+  public toRoomPayload(room: InternalRoom, nowMs: number = Date.now()): RoomStatePayload {
+    const raceDurationMs = room.durationMinutes * 60_000;
+    const countdownMs = room.phase === 'racing' ? Math.max(0, room.raceStartAtMs - nowMs) : 0;
+    const remainingMs =
+      room.phase === 'racing'
+        ? Math.max(0, room.raceEndAtMs - Math.max(nowMs, room.raceStartAtMs))
+        : room.phase === 'finished'
+        ? 0
+        : raceDurationMs;
+
+    const players: OnlinePlayerSummary[] = room.players.map((p) => ({
+      id: p.id,
+      slotIndex: p.slotIndex,
+      isHost: p.id === room.hostId,
+      appearance: p.appearance,
+      s: p.s,
+      laneX: p.laneX,
+      speedMps: p.speedMps,
+      steerAngle: p.steerAngle,
+      bodyRoll: p.bodyRoll,
+      isBoosting: p.isBoosting,
+      shieldActive: p.shieldActive,
+      speedBoostActive: p.speedBoostActive,
+      stunned: p.stunned,
+      bombsHit: p.bombsHit,
+      connected: p.connected,
+    }));
+
+    return {
+      code: room.code,
+      hostId: room.hostId,
+      phase: room.phase,
+      durationMinutes: room.durationMinutes,
+      maxPlayers: MAX_ROOM_PLAYERS,
+      minPlayersToStart: MIN_START_PLAYERS,
+      seed: room.seed,
+      countdownMs,
+      raceDurationMs,
+      remainingMs,
+      players,
+    };
+  }
+
+  public getRoomForClient(clientId: string): InternalRoom | undefined {
+    const code = this.clientRoomMap.get(clientId);
+    return code ? this.rooms.get(code) : undefined;
+  }
+
+  public getRoomByCode(code: string): InternalRoom | undefined {
+    return this.rooms.get(normalizeRoomCode(code));
+  }
+
+  public createRoom(
+    clientId: string,
+    appearanceRaw: Partial<OnlinePlayerAppearance> | undefined,
+    durationRaw: unknown,
+    nowMs: number = Date.now()
+  ): { ok: true; room: InternalRoom } {
+    this.leaveRoom(clientId, nowMs);
+
+    const code = this.generateUniqueCode();
+    const durationMinutes = sanitizeDurationMinutes(durationRaw);
+    const appearance = sanitizeAppearance(appearanceRaw);
+    const grid = this.getStartGridPos(0);
+
+    const room: InternalRoom = {
+      code,
+      hostId: clientId,
+      phase: 'lobby',
+      durationMinutes,
+      seed: (Math.floor(Math.random() * 0x7fffffff) ^ nowMs) >>> 0,
+      countdownMs: 3000,
+      raceStartAtMs: 0,
+      raceEndAtMs: 0,
+      lastStandings: [],
+      players: [
+        {
+          id: clientId,
+          slotIndex: 0,
+          appearance,
+          s: grid.s,
+          laneX: grid.laneX,
+          speedMps: 0,
+          steerAngle: 0,
+          bodyRoll: 0,
+          isBoosting: false,
+          shieldActive: false,
+          speedBoostActive: false,
+          stunned: false,
+          topSpeedKmh: 0,
+          bombsHit: 0,
+          connected: true,
+        },
+      ],
+    };
+
+    this.rooms.set(code, room);
+    this.clientRoomMap.set(clientId, code);
+    return { ok: true, room };
+  }
+
+  public joinRoom(
+    clientId: string,
+    codeRaw: string,
+    appearanceRaw: Partial<OnlinePlayerAppearance> | undefined,
+    nowMs: number = Date.now()
+  ): { ok: true; room: InternalRoom } | { ok: false; error: string } {
+    const code = normalizeRoomCode(codeRaw);
+    if (code.length < 4) {
+      return { ok: false, error: 'Veuillez saisir un code de salle valide.' };
+    }
+
+    const room = this.rooms.get(code);
+    if (!room) {
+      return { ok: false, error: `Aucune salle trouvée pour le code ${code}.` };
+    }
+
+    const existing = room.players.find((p) => p.id === clientId);
+    if (existing) {
+      existing.appearance = sanitizeAppearance(appearanceRaw);
+      existing.connected = true;
+      return { ok: true, room };
+    }
+
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'La course est déjà lancée dans cette salle.' };
+    }
+
+    if (room.players.length >= MAX_ROOM_PLAYERS) {
+      return { ok: false, error: `Salle complète (${MAX_ROOM_PLAYERS}/${MAX_ROOM_PLAYERS} joueurs maximum).` };
+    }
+
+    this.leaveRoom(clientId, nowMs);
+
+    const usedSlots = new Set(room.players.map((p) => p.slotIndex));
+    let slotIndex = 0;
+    while (usedSlots.has(slotIndex) && slotIndex < MAX_ROOM_PLAYERS) {
+      slotIndex++;
+    }
+    const grid = this.getStartGridPos(slotIndex);
+
+    room.players.push({
+      id: clientId,
+      slotIndex,
+      appearance: sanitizeAppearance(appearanceRaw),
+      s: grid.s,
+      laneX: grid.laneX,
+      speedMps: 0,
+      steerAngle: 0,
+      bodyRoll: 0,
+      isBoosting: false,
+      shieldActive: false,
+      speedBoostActive: false,
+      stunned: false,
+      topSpeedKmh: 0,
+      bombsHit: 0,
+      connected: true,
+    });
+    this.clientRoomMap.set(clientId, code);
+    return { ok: true, room };
+  }
+
+  public leaveRoom(
+    clientId: string,
+    _nowMs: number = Date.now()
+  ): { leftRoom?: InternalRoom; deletedCode?: string } {
+    const code = this.clientRoomMap.get(clientId);
+    if (!code) return {};
+    this.clientRoomMap.delete(clientId);
+
+    const room = this.rooms.get(code);
+    if (!room) return {};
+
+    room.players = room.players.filter((p) => p.id !== clientId);
+    if (room.players.length === 0) {
+      this.rooms.delete(code);
+      return { deletedCode: code };
+    }
+
+    if (room.hostId === clientId) {
+      room.hostId = room.players[0].id;
+    }
+
+    return { leftRoom: room };
+  }
+
+  public setRoomDuration(
+    clientId: string,
+    durationRaw: unknown
+  ): { ok: true; room: InternalRoom } | { ok: false; error: string } {
+    const room = this.getRoomForClient(clientId);
+    if (!room) return { ok: false, error: 'Vous n’êtes dans aucune salle.' };
+    if (room.hostId !== clientId) {
+      return { ok: false, error: 'Seul le créateur de la salle peut modifier la durée.' };
+    }
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'Impossible de changer la durée pendant la course.' };
+    }
+    if (typeof durationRaw !== 'number' || !ALLOWED_ROOM_DURATIONS.includes(durationRaw as RoomDurationMinutes)) {
+      return { ok: false, error: 'Durée invalide (choisissez 2, 3, 4 ou 5 minutes).' };
+    }
+
+    room.durationMinutes = durationRaw as RoomDurationMinutes;
+    return { ok: true, room };
+  }
+
+  public updateAppearance(clientId: string, appearanceRaw: Partial<OnlinePlayerAppearance>): InternalRoom | undefined {
+    const room = this.getRoomForClient(clientId);
+    if (!room) return undefined;
+    const player = room.players.find((p) => p.id === clientId);
+    if (!player) return undefined;
+    player.appearance = sanitizeAppearance(appearanceRaw);
+    return room;
+  }
+
+  public startRace(
+    clientId: string,
+    nowMs: number = Date.now()
+  ): { ok: true; room: InternalRoom } | { ok: false; error: string } {
+    const room = this.getRoomForClient(clientId);
+    if (!room) return { ok: false, error: 'Vous n’êtes dans aucune salle.' };
+    if (room.hostId !== clientId) {
+      return { ok: false, error: 'Seul le créateur de la salle peut démarrer la course.' };
+    }
+    if (room.players.length < MIN_START_PLAYERS) {
+      return {
+        ok: false,
+        error: `Minimum ${MIN_START_PLAYERS} joueurs requis pour démarrer (${room.players.length}/${MAX_ROOM_PLAYERS}).`,
+      };
+    }
+    if (room.phase === 'racing') {
+      return { ok: false, error: 'La course a déjà commencé.' };
+    }
+
+    room.phase = 'racing';
+    room.seed = (Math.floor(Math.random() * 0x7fffffff) ^ nowMs) >>> 0;
+    room.countdownMs = 3000;
+    room.raceStartAtMs = nowMs + 3000;
+    room.raceEndAtMs = room.raceStartAtMs + room.durationMinutes * 60_000;
+    room.lastStandings = [];
+
+    room.players.forEach((p, idx) => {
+      p.slotIndex = idx;
+      const grid = this.getStartGridPos(idx);
+      p.s = grid.s;
+      p.laneX = grid.laneX;
+      p.speedMps = 0;
+      p.steerAngle = 0;
+      p.bodyRoll = 0;
+      p.isBoosting = false;
+      p.shieldActive = false;
+      p.speedBoostActive = false;
+      p.stunned = false;
+      p.topSpeedKmh = 0;
+      p.bombsHit = 0;
+    });
+
+    return { ok: true, room };
+  }
+
+  public resetToLobby(
+    clientId: string
+  ): { ok: true; room: InternalRoom } | { ok: false; error: string } {
+    const room = this.getRoomForClient(clientId);
+    if (!room) return { ok: false, error: 'Salle introuvable.' };
+    if (room.hostId !== clientId) {
+      return { ok: false, error: 'Seul le créateur peut relancer le salon.' };
+    }
+
+    room.phase = 'lobby';
+    room.players.forEach((p, idx) => {
+      p.slotIndex = idx;
+      const grid = this.getStartGridPos(idx);
+      p.s = grid.s;
+      p.laneX = grid.laneX;
+      p.speedMps = 0;
+      p.isBoosting = false;
+      p.shieldActive = false;
+      p.speedBoostActive = false;
+      p.stunned = false;
+      p.bombsHit = 0;
+    });
+    return { ok: true, room };
+  }
+
+  public applyTelemetry(
+    clientId: string,
+    telemetry: {
+      s: unknown;
+      laneX: unknown;
+      speedMps: unknown;
+      steerAngle: unknown;
+      bodyRoll: unknown;
+      isBoosting: unknown;
+      shieldActive: unknown;
+      speedBoostActive: unknown;
+      stunned: unknown;
+      topSpeedKmh: unknown;
+    }
+  ): InternalRoom | undefined {
+    const room = this.getRoomForClient(clientId);
+    if (!room || room.phase !== 'racing') return undefined;
+    const player = room.players.find((p) => p.id === clientId);
+    if (!player) return undefined;
+
+    player.s = clampFinite(telemetry.s, 0, 40_000, player.s);
+    player.laneX = clampFinite(telemetry.laneX, -6.5, 6.5, player.laneX);
+    player.speedMps = clampFinite(telemetry.speedMps, 0, 140, player.speedMps);
+    player.steerAngle = clampFinite(telemetry.steerAngle, -0.6, 0.6, 0);
+    player.bodyRoll = clampFinite(telemetry.bodyRoll, -0.5, 0.5, 0);
+    player.isBoosting = Boolean(telemetry.isBoosting);
+    player.shieldActive = Boolean(telemetry.shieldActive);
+    player.speedBoostActive = Boolean(telemetry.speedBoostActive);
+    player.stunned = Boolean(telemetry.stunned);
+    player.topSpeedKmh = Math.max(player.topSpeedKmh, clampFinite(telemetry.topSpeedKmh, 0, 450, 0));
+    return room;
+  }
+
+  public recordBombHit(attackerId: string, targetPlayerId: string): InternalRoom | undefined {
+    const room = this.getRoomForClient(attackerId);
+    if (!room || room.phase !== 'racing') return undefined;
+    const attacker = room.players.find((p) => p.id === attackerId);
+    const target = room.players.find((p) => p.id === targetPlayerId);
+    if (!attacker || !target || attacker.id === target.id) return undefined;
+    attacker.bombsHit += 1;
+    return room;
+  }
+
+  public computeStandings(room: InternalRoom): OnlineStandingEntry[] {
+    const sorted = [...room.players].sort((a, b) => b.s - a.s);
+    return sorted.map((p, idx) => ({
+      playerId: p.id,
+      username: p.appearance.username,
+      position: idx + 1,
+      distanceMeters: Math.round(p.s),
+      topSpeedKmh: Math.round(p.topSpeedKmh),
+      bombsHit: p.bombsHit,
+      flagId: p.appearance.flagId,
+      colorHex: p.appearance.colorHex,
+    }));
+  }
+
+  public tickActiveRooms(nowMs: number = Date.now()): Array<{
+    room: InternalRoom;
+    justFinished: boolean;
+    standings?: OnlineStandingEntry[];
+  }> {
+    const updates: Array<{
+      room: InternalRoom;
+      justFinished: boolean;
+      standings?: OnlineStandingEntry[];
+    }> = [];
+
+    for (const room of this.rooms.values()) {
+      if (room.phase !== 'racing') continue;
+      if (nowMs >= room.raceEndAtMs) {
+        room.phase = 'finished';
+        const standings = this.computeStandings(room);
+        room.lastStandings = standings;
+        updates.push({ room, justFinished: true, standings });
+      } else {
+        updates.push({ room, justFinished: false });
+      }
+    }
+
+    return updates;
+  }
+}

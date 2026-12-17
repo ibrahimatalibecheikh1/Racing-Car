@@ -15,6 +15,8 @@ export interface HudDomRefs {
   draftBanner: HTMLDivElement | null;
   shieldBanner: HTMLDivElement | null;
   speedBanner: HTMLDivElement | null;
+  countdownOverlay: HTMLDivElement | null;
+  countdownText: HTMLSpanElement | null;
   sliderThumb: HTMLDivElement | null;
   sliderFill: HTMLDivElement | null;
 }
@@ -23,6 +25,7 @@ interface RaceHudProps {
   hudRefs: React.MutableRefObject<HudDomRefs>;
   mode: GameMode;
   level: number;
+  onlineRoomCode?: string | null;
   muted: boolean;
   speedUnit: SpeedUnit;
   onToggleMute: () => void;
@@ -37,6 +40,7 @@ export function RaceHud({
   hudRefs,
   mode,
   level,
+  onlineRoomCode,
   muted,
   speedUnit,
   onToggleMute,
@@ -99,8 +103,12 @@ export function RaceHud({
         <div className="flex flex-col gap-1.5 w-[116px]">
           <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-2.5 py-1.5 shadow-lg">
             <div className="flex items-center justify-between text-[9px] font-bold tracking-widest uppercase leading-none">
-              <span className="text-cyan-300">{mode === 'timetrial' ? 'CHRONO' : 'POSITION'}</span>
-              <span className="text-amber-300 tabular-nums">NIV.{level}</span>
+              <span className="text-cyan-300">
+                {mode === 'timetrial' ? 'CHRONO' : mode === 'online' ? 'AMIS' : 'POSITION'}
+              </span>
+              <span className="text-amber-300 tabular-nums">
+                {mode === 'online' && onlineRoomCode ? onlineRoomCode : `NIV.${level}`}
+              </span>
             </div>
             <div className="flex items-baseline gap-0.5 mt-0.5">
               <span
@@ -110,7 +118,7 @@ export function RaceHud({
                 data-testid="hud-position"
                 className="text-[26px] font-black italic leading-none text-white tabular-nums"
               >
-                {mode === 'timetrial' ? '1' : '6'}
+                {mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
               </span>
               <span
                 ref={(el) => {
@@ -118,7 +126,7 @@ export function RaceHud({
                 }}
                 className="text-sm font-bold italic text-cyan-300/90 tabular-nums"
               >
-                /{mode === 'timetrial' ? '1' : '8'}
+                /{mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}
               </span>
             </div>
           </div>
@@ -141,13 +149,18 @@ export function RaceHud({
 
         {/* Top-Center: Race Timer + Collected Coins + Mini Buttons */}
         <div className="flex flex-col items-center gap-1">
-          <div className="hud-skew-center bg-[#0c1526]/90 border-b-2 border-white/25 px-4 py-1 shadow-lg">
+          <div className="hud-skew-center bg-[#0c1526]/90 border-b-2 border-white/25 px-4 py-1 shadow-lg flex flex-col items-center">
+            {mode === 'online' && (
+              <span className="text-[8px] font-black uppercase tracking-widest text-amber-300 leading-none mb-0.5">
+                TEMPS RESTANT
+              </span>
+            )}
             <span
               ref={(el) => {
                 hudRefs.current.timerText = el;
               }}
               data-testid="hud-timer"
-              className="text-[17px] font-extrabold italic tracking-wide text-white tabular-nums"
+              className="text-[17px] font-extrabold italic tracking-wide text-white tabular-nums leading-tight"
             >
               00:00.00
             </span>
@@ -242,8 +255,26 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Active Event Cues (Draft / Shield / Speed Pad — Zero Slowdown) */}
-      <div className="flex flex-col items-center gap-1">
+      {/* 3, 2, 1, GO! Starting Grid Overlay (cardless + semi-transparent) + Active Event Cues */}
+      <div className="flex flex-col items-center gap-2">
+        <div
+          ref={(el) => {
+            hudRefs.current.countdownOverlay = el;
+          }}
+          data-testid="race-countdown"
+          className="hidden pointer-events-none select-none flex items-center justify-center opacity-80"
+        >
+          <span
+            ref={(el) => {
+              hudRefs.current.countdownText = el;
+            }}
+            data-testid="race-countdown-value"
+            className="text-7xl font-black italic tracking-wider text-amber-300/85 leading-none tabular-nums [text-shadow:0_6px_22px_rgba(0,0,0,0.92),0_1px_4px_rgba(0,0,0,0.95)]"
+          >
+            3
+          </span>
+        </div>
+
         <div
           ref={(el) => {
             hudRefs.current.shieldBanner = el;
@@ -272,13 +303,9 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Bottom Swipe Steering Dock + Nitro + Bomb Launcher */}
-      <div className="px-4 pb-3 flex flex-col items-center gap-1.5">
-        <div className="w-full flex items-center justify-between gap-2 px-1">
-          <span className="text-[10px] font-bold tracking-wider uppercase text-slate-200 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] truncate">
-            GLISSER POUR ROULER
-          </span>
-
+      {/* Bottom Steering Dock + Nitro + Bomb Launcher (Zero bottom instruction text) */}
+      <div className="px-4 pb-4 flex flex-col items-center gap-2">
+        <div className="w-full flex items-center justify-end gap-2 px-1">
           <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
             {mode !== 'timetrial' && (
               <button
@@ -352,12 +379,6 @@ export function RaceHud({
               <path d="M12 11V4a1 1 0 1 1 2 0v6h1a2 2 0 0 1 2 2v1.5a4.5 4.5 0 0 1-4.5 4.5H11a4 4 0 0 1-3.5-2.1L6 13a1 1 0 0 1 1.6-1.1L9.5 13V6a1 1 0 1 1 2 0v5h.5z" />
             </svg>
           </div>
-        </div>
-
-        <div className="flex items-center justify-center gap-3 text-[10px] font-extrabold tracking-widest uppercase text-slate-100/95 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-          <span>◀</span>
-          <span>GLISSER POUR CONDUIRE</span>
-          <span>▶</span>
         </div>
       </div>
     </div>

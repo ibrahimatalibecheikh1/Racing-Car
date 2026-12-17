@@ -54,7 +54,7 @@ test('sampleTrackAt produces unit orthogonal basis vectors along the skyway', ()
     curvature: 0,
   };
 
-  for (const s of [0, 250, 780, 1450, 2200]) {
+  for (const s of [0, 600, 1800, 3600, 5600]) {
     sampleTrackAt(s, sample);
     const tMag = Math.hypot(sample.tx, sample.ty, sample.tz);
     const rMag = Math.hypot(sample.rx, sample.ry, sample.rz);
@@ -422,5 +422,169 @@ test('rivals deploy bombs, turbo boosts, and shields during solo races', () => {
   assert.equal(player.shieldTimer, 0, 'player shield absorbs rival bomb');
   assert.equal(player.stunTimer, 0, 'shielded player avoids bomb stun');
   assert.ok(player.speedMps >= speedBeforeBlock * 0.9, 'shielded player keeps velocity');
+});
+
+test('race starts with 3, 2, 1, GO! countdown holding racers at grid before launch', () => {
+  const state = createInitialRaceState(null, { mode: 'solo', level: 1, countdownSec: 3.0 });
+  state.phase = 'playing';
+
+  const player = state.racers[0];
+  const initialPlayerS = player.s;
+  assert.equal(player.speedMps, 0, 'player should hold stationary on grid during countdown');
+
+  let sawTick2 = false;
+  let sawTick1 = false;
+  let sawGo = false;
+
+  // Step 2.5 seconds -> still holding in countdown (3 -> 2 -> 1)
+  for (let i = 0; i < 50; i++) {
+    stepRaceSimulation(state, 0.05, {
+      steerAxis: 1,
+      sliderTargetNormalized: null,
+      boostHeld: true,
+      brakeHeld: false,
+    });
+    for (const ev of state.events) {
+      if (ev.type === 'countdown_tick' && ev.intensity === 2) sawTick2 = true;
+      if (ev.type === 'countdown_tick' && ev.intensity === 1) sawTick1 = true;
+    }
+  }
+  assert.equal(sawTick2, true, 'should emit countdown tick for 2');
+  assert.equal(sawTick1, true, 'should emit countdown tick for 1');
+  assert.equal(player.s, initialPlayerS, 'car must not advance before GO!');
+  assert.equal(state.elapsedMs, 0, 'race clock waits for GO!');
+
+  // Step past 3.0s -> GO! fires and cars accelerate forward (0.5s remaining + 0.75s driving)
+  for (let i = 0; i < 25; i++) {
+    stepRaceSimulation(state, 0.05, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: true,
+      brakeHeld: false,
+    });
+    if (state.events.some((ev) => ev.type === 'countdown_go')) {
+      sawGo = true;
+    }
+  }
+  assert.equal(sawGo, true, 'should emit countdown_go event at 0');
+  assert.ok(state.goBannerTimer > 0, 'GO! banner stays visible briefly after launch');
+  assert.ok(player.s > initialPlayerS + 10, 'cars launch down the track after GO!');
+  assert.ok(state.elapsedMs > 0, 'race timer advances after GO!');
+});
+
+test('circuit length and time-trial targets span 1 to 2 minutes of racing', async () => {
+  const { TIME_TRIAL_CHALLENGES } = await import('./profile');
+  assert.equal(TRACK_LENGTH, 5600);
+  for (const ch of TIME_TRIAL_CHALLENGES) {
+    assert.ok(ch.targetTimeMs >= 60_000 && ch.targetTimeMs <= 120_000, `${ch.id} target is between 1 and 2 minutes`);
+  }
+});
+
+test('online mode spawns only connected human friends (zero AI bots) and finalizes server standings', async () => {
+  const { finalizeOnlineRaceState, syncOnlineRemoteRacers } = await import('./raceEngine');
+  const mockPlayers = [
+    {
+      id: 'host-1',
+      slotIndex: 0,
+      isHost: true,
+      appearance: {
+        username: 'HOST',
+        carId: 'veloce-gt',
+        colorHex: 0xb80e2a,
+        accentHex: 0x111827,
+        rimStyle: 'chrome' as const,
+        flagId: 'sn',
+        customText: 'HOST',
+        customTextColor: '#ffffff',
+      },
+      s: 22,
+      laneX: -3,
+      speedMps: 0,
+      steerAngle: 0,
+      bodyRoll: 0,
+      isBoosting: false,
+      shieldActive: false,
+      speedBoostActive: false,
+      stunned: false,
+      bombsHit: 0,
+      connected: true,
+    },
+    {
+      id: 'friend-2',
+      slotIndex: 1,
+      isHost: false,
+      appearance: {
+        username: 'AMI_2',
+        carId: 'kurogane-r',
+        colorHex: 0x1d70e8,
+        accentHex: 0xffffff,
+        rimStyle: 'cyan' as const,
+        flagId: 'ci',
+        customText: 'AMI 2',
+        customTextColor: '#ffffff',
+      },
+      s: 22,
+      laneX: 3,
+      speedMps: 0,
+      steerAngle: 0,
+      bodyRoll: 0,
+      isBoosting: false,
+      shieldActive: false,
+      speedBoostActive: false,
+      stunned: false,
+      bombsHit: 0,
+      connected: true,
+    },
+  ];
+
+  const onlineState = createInitialRaceState(null, {
+    mode: 'online',
+    onlinePlayers: mockPlayers,
+    localOnlinePlayerId: 'host-1',
+    onlineDurationMs: 180_000,
+    countdownSec: 0,
+    seed: 12345,
+  });
+  onlineState.phase = 'playing';
+
+  assert.equal(onlineState.racers.length, 2, 'zero AI bots added in online mode');
+  assert.equal(onlineState.racers[0].id, 'host-1');
+  assert.equal(onlineState.racers[1].isRemoteHuman, true);
+
+  syncOnlineRemoteRacers(
+    onlineState,
+    [{ ...mockPlayers[1], s: 120, laneX: 1.5, speedMps: 65 }],
+    175_000,
+    0
+  );
+  assert.ok(onlineState.racers[1].s > 50, 'remote human racer reconciles toward server snapshot');
+
+  const snap = finalizeOnlineRaceState(onlineState, [
+    {
+      playerId: 'host-1',
+      username: 'HOST',
+      position: 1,
+      distanceMeters: 4200,
+      topSpeedKmh: 265,
+      bombsHit: 1,
+      flagId: 'sn',
+      colorHex: 0xb80e2a,
+    },
+    {
+      playerId: 'friend-2',
+      username: 'AMI_2',
+      position: 2,
+      distanceMeters: 3980,
+      topSpeedKmh: 254,
+      bombsHit: 0,
+      flagId: 'ci',
+      colorHex: 0x1d70e8,
+    },
+  ]);
+
+  assert.equal(onlineState.phase, 'gameover');
+  assert.equal(snap.position, 1);
+  assert.equal(snap.starsEarned, 3);
+  assert.equal(snap.onlineStandings?.length, 2);
 });
 

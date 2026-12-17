@@ -1,0 +1,157 @@
+export type RoomDurationMinutes = 2 | 3 | 4 | 5;
+
+export const ALLOWED_ROOM_DURATIONS: readonly RoomDurationMinutes[] = [2, 3, 4, 5];
+export const MAX_ROOM_PLAYERS = 5;
+export const MIN_START_PLAYERS = 2;
+
+export type RoomPhase = 'lobby' | 'racing' | 'finished';
+
+export interface OnlinePlayerAppearance {
+  username: string;
+  carId: string;
+  colorHex: number;
+  accentHex: number;
+  rimStyle: 'chrome' | 'matte' | 'gold' | 'cyan';
+  flagId: string;
+  customText: string;
+  customTextColor: string;
+}
+
+export interface OnlinePlayerSummary {
+  id: string;
+  slotIndex: number;
+  isHost: boolean;
+  appearance: OnlinePlayerAppearance;
+  s: number;
+  laneX: number;
+  speedMps: number;
+  steerAngle: number;
+  bodyRoll: number;
+  isBoosting: boolean;
+  shieldActive: boolean;
+  speedBoostActive: boolean;
+  stunned: boolean;
+  bombsHit: number;
+  connected: boolean;
+}
+
+export interface RoomStatePayload {
+  code: string;
+  hostId: string;
+  phase: RoomPhase;
+  durationMinutes: RoomDurationMinutes;
+  maxPlayers: number;
+  minPlayersToStart: number;
+  seed: number;
+  countdownMs: number;
+  raceDurationMs: number;
+  remainingMs: number;
+  players: OnlinePlayerSummary[];
+}
+
+export interface OnlineStandingEntry {
+  playerId: string;
+  username: string;
+  position: number;
+  distanceMeters: number;
+  topSpeedKmh: number;
+  bombsHit: number;
+  flagId: string;
+  colorHex: number;
+}
+
+export type ClientToServerMessage =
+  | {
+      type: 'room:create';
+      durationMinutes?: number;
+      appearance: OnlinePlayerAppearance;
+    }
+  | {
+      type: 'room:join';
+      code: string;
+      appearance: OnlinePlayerAppearance;
+    }
+  | {
+      type: 'room:leave';
+    }
+  | {
+      type: 'room:set_duration';
+      durationMinutes: number;
+    }
+  | {
+      type: 'room:update_appearance';
+      appearance: OnlinePlayerAppearance;
+    }
+  | {
+      type: 'room:start';
+    }
+  | {
+      type: 'room:reset_lobby';
+    }
+  | {
+      type: 'race:telemetry';
+      s: number;
+      laneX: number;
+      speedMps: number;
+      steerAngle: number;
+      bodyRoll: number;
+      isBoosting: boolean;
+      shieldActive: boolean;
+      speedBoostActive: boolean;
+      stunned: boolean;
+      topSpeedKmh: number;
+    }
+  | {
+      type: 'race:bomb_launch';
+      s: number;
+      laneX: number;
+      speedMps: number;
+    }
+  | {
+      type: 'race:bomb_hit';
+      targetPlayerId: string;
+    };
+
+export type ServerToClientMessage =
+  | {
+      type: 'session:welcome';
+      clientId: string;
+    }
+  | {
+      type: 'room:state';
+      room: RoomStatePayload;
+    }
+  | {
+      type: 'room:left';
+    }
+  | {
+      type: 'room:error';
+      message: string;
+    }
+  | {
+      type: 'room:race_started';
+      room: RoomStatePayload;
+    }
+  | {
+      type: 'race:snapshot';
+      remainingMs: number;
+      countdownRemainingMs: number;
+      players: OnlinePlayerSummary[];
+    }
+  | {
+      type: 'race:bomb_spawned';
+      fromPlayerId: string;
+      s: number;
+      laneX: number;
+      speedMps: number;
+    }
+  | {
+      type: 'race:bomb_struck';
+      fromPlayerId: string;
+      targetPlayerId: string;
+    }
+  | {
+      type: 'room:race_finished';
+      room: RoomStatePayload;
+      standings: OnlineStandingEntry[];
+    };

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MPS_TO_KMH,
+  applyRemoteBombStruck,
   createInitialRaceState,
+  finalizeOnlineRaceState,
   formatRaceTime,
+  spawnRemoteOnlineBomb,
   stepRaceSimulation,
   stepTitleCruise,
+  syncOnlineRemoteRacers,
   type GamePhase,
   type RaceSnapshot,
   type RaceWorldState,
@@ -39,6 +43,9 @@ import { TitleOverlay, type HubTab } from './components/TitleOverlay';
 import { RaceHud, type HudDomRefs } from './components/RaceHud';
 import { StatusModal } from './components/StatusModal';
 import { SettingsModal } from './components/SettingsModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { OnlineRaceClient, profileToAppearance } from './network/onlineClient';
+import type { RoomDurationMinutes, RoomStatePayload } from './shared/multiplayerTypes';
 
 const BEST_TIME_STORAGE_KEY = 'racing_car_2027_best_ms';
 
@@ -93,6 +100,8 @@ export default function App() {
     draftBanner: null,
     shieldBanner: null,
     speedBanner: null,
+    countdownOverlay: null,
+    countdownText: null,
     sliderThumb: null,
     sliderFill: null,
   });
@@ -111,11 +120,26 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(initialSettings);
   const [profile, setProfile] = useState<PlayerProfile>(initialProfile);
 
+  const onlineClientRef = useRef<OnlineRaceClient | null>(null);
+  const [onlineConnected, setOnlineConnected] = useState(false);
+  const [onlineClientId, setOnlineClientId] = useState<string | null>(null);
+  const [onlineRoom, setOnlineRoom] = useState<RoomStatePayload | null>(null);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [showOnlineHub, setShowOnlineHub] = useState(false);
+  const showOnlineHubRef = useRef(false);
+  showOnlineHubRef.current = showOnlineHub;
+
   const applyProfile = useCallback((next: PlayerProfile) => {
     profileRef.current = next;
     setProfile(next);
     saveProfile(next);
     sceneRef.current?.applyPlayerCustomization(next);
+    if (onlineClientRef.current?.connected) {
+      onlineClientRef.current.send({
+        type: 'room:update_appearance',
+        appearance: profileToAppearance(next),
+      });
+    }
   }, []);
 
   const applySettings = useCallback(
@@ -188,10 +212,12 @@ export default function App() {
         challengeId: challengeToRun,
         profile: profileRef.current,
         seed: Date.now() & 0xfffffff,
+        countdownSec: 3.0,
       });
       fresh.phase = 'playing';
       gameStateRef.current = fresh;
 
+      soundRef.current?.playCountdownBeep(false);
       sceneRef.current?.applyPlayerCustomization(profileRef.current);
       setFinishSnapshot(null);
       syncBodyState('playing');
@@ -204,6 +230,152 @@ export default function App() {
 
   const startNewRaceRef = useRef(startNewRace);
   startNewRaceRef.current = startNewRace;
+
+  const startOnlineRaceFromServer = useCallback(
+    (room: RoomStatePayload) => {
+      const localId = onlineClientRef.current?.clientId ?? undefined;
+      setActiveMode('online');
+      setActiveLevel(1);
+      activeHubTabRef.current = 'race';
+      setActiveHubTab('race');
+      setShowOnlineHub(false);
+      sceneRef.current?.setGarageShowcase(false, 0, 0.24);
+
+      soundRef.current?.ensureStarted();
+      keysHeldRef.current.clear();
+      sliderTargetRef.current = null;
+      touchBoostRef.current = false;
+      bombJustPressedRef.current = false;
+
+      const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
+        mode: 'online',
+        level: 1,
+        profile: profileRef.current,
+        seed: room.seed,
+        countdownSec: Math.max(2.5, room.countdownMs / 1000),
+        onlinePlayers: room.players,
+        localOnlinePlayerId: localId,
+        onlineDurationMs: room.raceDurationMs,
+      });
+      fresh.phase = 'playing';
+      gameStateRef.current = fresh;
+
+      sceneRef.current?.applyPlayerCustomization(profileRef.current);
+      fresh.racers.forEach((r, idx) => {
+        if (idx === 0) return;
+        const remote = room.players.find((p) => p.id === r.id);
+        if (remote) {
+          sceneRef.current?.applyRemoteCustomization(idx, remote.appearance);
+        }
+      });
+
+      soundRef.current?.playCountdownBeep(false);
+      setFinishSnapshot(null);
+      syncBodyState('playing');
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    },
+    [syncBodyState]
+  );
+
+  const startOnlineRaceFromServerRef = useRef(startOnlineRaceFromServer);
+  startOnlineRaceFromServerRef.current = startOnlineRaceFromServer;
+
+  const ensureOnlineConnected = useCallback(() => {
+    if (!onlineClientRef.current) {
+      const client = new OnlineRaceClient();
+      onlineClientRef.current = client;
+
+      client.onStatusChange((conn) => {
+        setOnlineConnected(conn);
+        if (client.clientId) setOnlineClientId(client.clientId);
+      });
+
+      client.onMessage((msg) => {
+        if (msg.type === 'session:welcome') {
+          setOnlineClientId(msg.clientId);
+        } else if (msg.type === 'room:state') {
+          setOnlineRoom(msg.room);
+          setOnlineError(null);
+          if (
+            msg.room.phase === 'lobby' &&
+            gameStateRef.current.mode === 'online' &&
+            gameStateRef.current.phase === 'gameover'
+          ) {
+            const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
+              mode: 'solo',
+              level: profileRef.current.currentLevel,
+              profile: profileRef.current,
+            });
+            fresh.phase = 'title';
+            gameStateRef.current = fresh;
+            sceneRef.current?.applyPlayerCustomization(profileRef.current);
+            setFinishSnapshot(null);
+            setActiveMode('solo');
+            setShowOnlineHub(true);
+            syncBodyState('title');
+          }
+        } else if (msg.type === 'room:left') {
+          setOnlineRoom(null);
+        } else if (msg.type === 'room:error') {
+          setOnlineError(msg.message);
+        } else if (msg.type === 'room:race_started') {
+          setOnlineRoom(msg.room);
+          setOnlineError(null);
+          startOnlineRaceFromServerRef.current(msg.room);
+        } else if (msg.type === 'race:snapshot') {
+          syncOnlineRemoteRacers(
+            gameStateRef.current,
+            msg.players,
+            msg.remainingMs,
+            msg.countdownRemainingMs
+          );
+        } else if (msg.type === 'race:bomb_spawned') {
+          spawnRemoteOnlineBomb(
+            gameStateRef.current,
+            msg.fromPlayerId,
+            msg.s,
+            msg.laneX,
+            msg.speedMps
+          );
+          soundRef.current?.playBombLaunch();
+        } else if (msg.type === 'race:bomb_struck') {
+          const hitLocal = applyRemoteBombStruck(
+            gameStateRef.current,
+            msg.fromPlayerId,
+            msg.targetPlayerId
+          );
+          if (hitLocal) {
+            soundRef.current?.playExplosion();
+          } else if (msg.targetPlayerId === onlineClientRef.current?.clientId) {
+            soundRef.current?.playShieldBlock();
+          }
+        } else if (msg.type === 'room:race_finished') {
+          setOnlineRoom(msg.room);
+          if (gameStateRef.current.mode === 'online' && gameStateRef.current.phase !== 'gameover') {
+            const snap = finalizeOnlineRaceState(gameStateRef.current, msg.standings);
+            soundRef.current?.playFinishFanfare(snap.position <= 2 || snap.position === 1);
+
+            const prevP = profileRef.current;
+            const updatedProfile: PlayerProfile = {
+              ...prevP,
+              coins: prevP.coins + snap.rewardCoins,
+              diamonds: prevP.diamonds + snap.rewardDiamonds,
+            };
+            profileRef.current = updatedProfile;
+            setProfile(updatedProfile);
+            saveProfile(updatedProfile);
+
+            setFinishSnapshot(snap);
+            syncBodyState('gameover');
+          }
+        }
+      });
+    }
+    onlineClientRef.current.connect();
+    return onlineClientRef.current;
+  }, [syncBodyState]);
 
   const togglePause = useCallback(() => {
     const current = gameStateRef.current.phase;
@@ -228,6 +400,14 @@ export default function App() {
     bombJustPressedRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
+    if (onlineClientRef.current && onlineRoom) {
+      onlineClientRef.current.send({ type: 'room:leave' });
+    }
+    setOnlineRoom(null);
+    setOnlineError(null);
+    setShowOnlineHub(false);
+    setActiveMode('solo');
+
     const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
       mode: 'solo',
       level: profileRef.current.currentLevel,
@@ -240,7 +420,7 @@ export default function App() {
     setActiveHubTab('race');
     setFinishSnapshot(null);
     syncBodyState('title');
-  }, [syncBodyState]);
+  }, [onlineRoom, syncBodyState]);
 
   const openMapHub = useCallback(() => {
     keysHeldRef.current.clear();
@@ -248,6 +428,7 @@ export default function App() {
     touchBoostRef.current = false;
     bombJustPressedRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
+    setShowOnlineHub(false);
 
     const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
       mode: 'solo',
@@ -401,6 +582,7 @@ export default function App() {
         mode: 'solo',
         level: curProfile.currentLevel,
         profile: curProfile,
+        countdownSec: 3.0,
       });
       fresh.phase = 'playing';
       gameStateRef.current = fresh;
@@ -438,7 +620,7 @@ export default function App() {
       const code = e.code;
       const currentPhase = gameStateRef.current.phase;
 
-      if (currentPhase === 'title' && (code === 'Enter' || code === 'Space')) {
+      if (currentPhase === 'title' && !showOnlineHubRef.current && (code === 'Enter' || code === 'Space')) {
         e.preventDefault();
         startNewRaceRef.current('solo');
         return;
@@ -496,6 +678,7 @@ export default function App() {
     let frameId = 0;
     let lastTimeMs = performance.now();
     let elapsedTotalSec = 0;
+    let lastTelemetrySentMs = 0;
 
     const tick = () => {
       if (disposed) return;
@@ -547,14 +730,50 @@ export default function App() {
           else if (ev.type === 'speed_pickup') sound.playSpeedPad();
           else if (ev.type === 'shield_pickup') sound.playShieldPickup();
           else if (ev.type === 'shield_block') sound.playShieldBlock();
-          else if (ev.type === 'bomb_launch') sound.playBombLaunch();
-          else if (ev.type === 'explosion') sound.playExplosion();
+          else if (ev.type === 'bomb_launch') {
+            sound.playBombLaunch();
+            if (state.mode === 'online' && onlineClientRef.current) {
+              const p = state.racers[state.playerIndex];
+              onlineClientRef.current.send({
+                type: 'race:bomb_launch',
+                s: ev.s,
+                laneX: ev.laneX,
+                speedMps: Math.max(p.speedMps + 44, 102),
+              });
+            }
+          } else if (ev.type === 'bomb_hit_remote' && ev.targetId) {
+            if (state.mode === 'online' && onlineClientRef.current) {
+              onlineClientRef.current.send({
+                type: 'race:bomb_hit',
+                targetPlayerId: ev.targetId,
+              });
+            }
+          } else if (ev.type === 'explosion') sound.playExplosion();
+          else if (ev.type === 'countdown_tick') sound.playCountdownBeep(false);
+          else if (ev.type === 'countdown_go') sound.playCountdownBeep(true);
           else if (ev.type === 'finish') {
             sound.playFinishFanfare(state.playerPosition <= 3);
           }
         }
 
         const player = state.racers[state.playerIndex];
+        if (state.mode === 'online' && onlineClientRef.current && nowMs - lastTelemetrySentMs >= 50) {
+          lastTelemetrySentMs = nowMs;
+          onlineClientRef.current.send({
+            type: 'race:telemetry',
+            s: player.s,
+            laneX: player.laneX,
+            speedMps: player.speedMps,
+            steerAngle: player.steerAngle,
+            bodyRoll: player.bodyRoll,
+            isBoosting: state.isBoosting,
+            shieldActive: player.shieldTimer > 0,
+            speedBoostActive: player.speedBoostTimer > 0,
+            stunned: player.stunTimer > 0,
+            topSpeedKmh: Math.round(state.topSpeedKmh),
+          });
+        }
+
         const speedKmh = player.speedMps * MPS_TO_KMH;
         const displaySpeed = convertSpeed(speedKmh, activeSettings.speedUnit);
 
@@ -565,7 +784,10 @@ export default function App() {
           hudRefs.current.totalRacersText.textContent = `/${state.racers.length}`;
         }
         if (hudRefs.current.timerText) {
-          hudRefs.current.timerText.textContent = formatRaceTime(state.elapsedMs);
+          hudRefs.current.timerText.textContent =
+            state.mode === 'online'
+              ? formatRaceTime(state.onlineRemainingMs)
+              : formatRaceTime(state.elapsedMs);
         }
         if (hudRefs.current.speedText) {
           hudRefs.current.speedText.textContent = String(displaySpeed);
@@ -581,7 +803,16 @@ export default function App() {
           hudRefs.current.nitroBarFill.style.width = `${nitroPct}%`;
         }
         if (hudRefs.current.progressDot) {
-          const pct = Math.max(2, Math.min(98, (player.s / TRACK_LENGTH) * 100));
+          const pct =
+            state.mode === 'online'
+              ? Math.max(
+                  2,
+                  Math.min(
+                    98,
+                    (1 - state.onlineRemainingMs / Math.max(1, state.onlineDurationMs)) * 100
+                  )
+                )
+              : Math.max(2, Math.min(98, (player.s / TRACK_LENGTH) * 100));
           hudRefs.current.progressDot.style.left = `${pct.toFixed(1)}%`;
         }
         if (hudRefs.current.draftBanner) {
@@ -592,6 +823,20 @@ export default function App() {
         }
         if (hudRefs.current.speedBanner) {
           hudRefs.current.speedBanner.classList.toggle('hidden', player.speedBoostTimer <= 0);
+        }
+        if (hudRefs.current.countdownOverlay && hudRefs.current.countdownText) {
+          const showCountdown = state.countdownSec > 0 || state.goBannerTimer > 0;
+          hudRefs.current.countdownOverlay.classList.toggle('hidden', !showCountdown);
+          if (state.countdownSec > 0) {
+            const countVal = Math.max(1, Math.min(3, Math.ceil(state.countdownSec)));
+            hudRefs.current.countdownText.textContent = String(countVal);
+            hudRefs.current.countdownText.className =
+              'text-7xl font-black italic tracking-wider text-amber-300/85 leading-none tabular-nums [text-shadow:0_6px_22px_rgba(0,0,0,0.92),0_1px_4px_rgba(0,0,0,0.95)]';
+          } else if (state.goBannerTimer > 0) {
+            hudRefs.current.countdownText.textContent = 'GO !';
+            hudRefs.current.countdownText.className =
+              'text-7xl font-black italic tracking-wider text-emerald-300/90 leading-none [text-shadow:0_6px_22px_rgba(0,0,0,0.92),0_1px_4px_rgba(0,0,0,0.95)]';
+          }
         }
 
         if (state.finishSnapshot) {
@@ -676,6 +921,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', clearInputs);
       controller.dispose();
       sound.dispose();
+      onlineClientRef.current?.disconnect();
     };
   }, [handleToggleMute, syncBodyState, togglePause]);
 
@@ -688,6 +934,8 @@ export default function App() {
       >
         {/* Isolated Three.js WebGL Mount */}
         <div ref={mountRef} data-testid="race-canvas-mount" className="absolute inset-0" />
+
+        <OfflineIndicator />
 
         {phase === 'loading' && <IntroSplash onComplete={completeIntro} />}
 
@@ -716,6 +964,51 @@ export default function App() {
             onChangePaint={handleChangePaint}
             onChangeFlag={handleChangeFlag}
             onChangeCustomText={handleChangeCustomText}
+            showOnline={showOnlineHub}
+            onlineConnected={onlineConnected}
+            onlineClientId={onlineClientId}
+            onlineRoom={onlineRoom}
+            onlineError={onlineError}
+            onOpenOnline={() => {
+              ensureOnlineConnected();
+              setOnlineError(null);
+              setShowOnlineHub(true);
+            }}
+            onCloseOnline={() => {
+              setOnlineError(null);
+              setShowOnlineHub(false);
+            }}
+            onCreateOnlineRoom={(durationMinutes: RoomDurationMinutes) => {
+              const client = ensureOnlineConnected();
+              client.send({
+                type: 'room:create',
+                durationMinutes,
+                appearance: profileToAppearance(profileRef.current),
+              });
+            }}
+            onJoinOnlineRoom={(code: string) => {
+              const client = ensureOnlineConnected();
+              client.send({
+                type: 'room:join',
+                code,
+                appearance: profileToAppearance(profileRef.current),
+              });
+            }}
+            onLeaveOnlineRoom={() => {
+              onlineClientRef.current?.send({ type: 'room:leave' });
+              setOnlineRoom(null);
+              setOnlineError(null);
+            }}
+            onSetOnlineDuration={(durationMinutes: RoomDurationMinutes) => {
+              onlineClientRef.current?.send({
+                type: 'room:set_duration',
+                durationMinutes,
+              });
+            }}
+            onStartOnlineRace={() => {
+              onlineClientRef.current?.send({ type: 'room:start' });
+            }}
+            onClearOnlineError={() => setOnlineError(null)}
           />
         )}
 
@@ -724,6 +1017,7 @@ export default function App() {
             hudRefs={hudRefs}
             mode={activeMode}
             level={activeLevel}
+            onlineRoomCode={onlineRoom?.code ?? null}
             muted={muted}
             speedUnit={settings.speedUnit}
             onToggleMute={handleToggleMute}
@@ -754,12 +1048,17 @@ export default function App() {
           <StatusModal
             mode={phase === 'paused' ? 'paused' : 'gameover'}
             snapshot={finishSnapshot}
+            activeGameMode={activeMode}
+            isOnlineHost={Boolean(onlineRoom && onlineClientId && onlineRoom.hostId === onlineClientId)}
             speedUnit={settings.speedUnit}
             totalStars={getTotalStars(profile.levelStars)}
             onResume={togglePause}
             onRestart={() => startNewRace(activeMode, selectedChallengeId, activeLevel)}
             onNextLevel={(nextLvl) => startNewRace('solo', undefined, nextLvl)}
             onReturnTitle={returnToTitle}
+            onReturnOnlineLobby={() => {
+              onlineClientRef.current?.send({ type: 'room:reset_lobby' });
+            }}
             onOpenMap={openMapHub}
             onOpenSettings={() => setSettingsOpen(true)}
           />

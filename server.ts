@@ -1,0 +1,263 @@
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
+import { RoomManager } from './src/server/roomManager.ts';
+import type { ClientToServerMessage, ServerToClientMessage } from './src/shared/multiplayerTypes.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 16 * 1024,
+  });
+
+  const roomManager = new RoomManager();
+  const sockets = new Map<string, WebSocket>();
+  let nextClientSeq = 1;
+
+  function sendTo(clientId: string, payload: ServerToClientMessage) {
+    const ws = sockets.get(clientId);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  function broadcastRoom(roomCode: string, payloadFactory: () => ServerToClientMessage, excludeId?: string) {
+    const room = roomManager.getRoomByCode(roomCode);
+    if (!room) return;
+    const msgStr = JSON.stringify(payloadFactory());
+    for (const p of room.players) {
+      if (excludeId && p.id === excludeId) continue;
+      const ws = sockets.get(p.id);
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(msgStr);
+      }
+    }
+  }
+
+  wss.on('connection', (ws) => {
+    const clientId = `p_${Date.now().toString(36)}_${nextClientSeq++}`;
+    sockets.set(clientId, ws);
+    sendTo(clientId, { type: 'session:welcome', clientId });
+
+    ws.on('message', (raw) => {
+      let msg: ClientToServerMessage;
+      try {
+        const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+        if (text.length > 16 * 1024) return;
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return;
+        msg = parsed as ClientToServerMessage;
+      } catch {
+        return;
+      }
+
+      const nowMs = Date.now();
+
+      switch (msg.type) {
+        case 'room:create': {
+          const res = roomManager.createRoom(clientId, msg.appearance, msg.durationMinutes, nowMs);
+          broadcastRoom(res.room.code, () => ({
+            type: 'room:state',
+            room: roomManager.toRoomPayload(res.room, nowMs),
+          }));
+          break;
+        }
+
+        case 'room:join': {
+          const res = roomManager.joinRoom(clientId, msg.code, msg.appearance, nowMs);
+          if (!res.ok) {
+            sendTo(clientId, { type: 'room:error', message: res.error });
+            return;
+          }
+          broadcastRoom(res.room.code, () => ({
+            type: 'room:state',
+            room: roomManager.toRoomPayload(res.room, nowMs),
+          }));
+          break;
+        }
+
+        case 'room:leave': {
+          const { leftRoom } = roomManager.leaveRoom(clientId, nowMs);
+          sendTo(clientId, { type: 'room:left' });
+          if (leftRoom) {
+            broadcastRoom(leftRoom.code, () => ({
+              type: 'room:state',
+              room: roomManager.toRoomPayload(leftRoom, nowMs),
+            }));
+          }
+          break;
+        }
+
+        case 'room:set_duration': {
+          const res = roomManager.setRoomDuration(clientId, msg.durationMinutes);
+          if (!res.ok) {
+            sendTo(clientId, { type: 'room:error', message: res.error });
+            return;
+          }
+          broadcastRoom(res.room.code, () => ({
+            type: 'room:state',
+            room: roomManager.toRoomPayload(res.room, nowMs),
+          }));
+          break;
+        }
+
+        case 'room:update_appearance': {
+          const room = roomManager.updateAppearance(clientId, msg.appearance);
+          if (room) {
+            broadcastRoom(room.code, () => ({
+              type: 'room:state',
+              room: roomManager.toRoomPayload(room, nowMs),
+            }));
+          }
+          break;
+        }
+
+        case 'room:start': {
+          const res = roomManager.startRace(clientId, nowMs);
+          if (!res.ok) {
+            sendTo(clientId, { type: 'room:error', message: res.error });
+            return;
+          }
+          broadcastRoom(res.room.code, () => ({
+            type: 'room:race_started',
+            room: roomManager.toRoomPayload(res.room, nowMs),
+          }));
+          break;
+        }
+
+        case 'room:reset_lobby': {
+          const res = roomManager.resetToLobby(clientId);
+          if (!res.ok) {
+            sendTo(clientId, { type: 'room:error', message: res.error });
+            return;
+          }
+          broadcastRoom(res.room.code, () => ({
+            type: 'room:state',
+            room: roomManager.toRoomPayload(res.room, nowMs),
+          }));
+          break;
+        }
+
+        case 'race:telemetry': {
+          roomManager.applyTelemetry(clientId, msg);
+          break;
+        }
+
+        case 'race:bomb_launch': {
+          const room = roomManager.getRoomForClient(clientId);
+          if (!room || room.phase !== 'racing') return;
+          const sVal = typeof msg.s === 'number' && Number.isFinite(msg.s) ? Math.max(0, Math.min(40_000, msg.s)) : 0;
+          const laneVal =
+            typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-6.5, Math.min(6.5, msg.laneX)) : 0;
+          const spdVal =
+            typeof msg.speedMps === 'number' && Number.isFinite(msg.speedMps) ? Math.max(20, Math.min(180, msg.speedMps)) : 100;
+          broadcastRoom(
+            room.code,
+            () => ({
+              type: 'race:bomb_spawned',
+              fromPlayerId: clientId,
+              s: sVal,
+              laneX: laneVal,
+              speedMps: spdVal,
+            }),
+            clientId
+          );
+          break;
+        }
+
+        case 'race:bomb_hit': {
+          if (typeof msg.targetPlayerId !== 'string') return;
+          const room = roomManager.recordBombHit(clientId, msg.targetPlayerId);
+          if (!room) return;
+          broadcastRoom(room.code, () => ({
+            type: 'race:bomb_struck',
+            fromPlayerId: clientId,
+            targetPlayerId: msg.targetPlayerId,
+          }));
+          break;
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      sockets.delete(clientId);
+      const { leftRoom } = roomManager.leaveRoom(clientId);
+      if (leftRoom) {
+        const nowMs = Date.now();
+        if (leftRoom.phase === 'racing' && leftRoom.players.length === 1) {
+          // If only 1 player remains mid-race, keep them racing or finish cleanly on timer
+        }
+        broadcastRoom(leftRoom.code, () => ({
+          type: 'room:state',
+          room: roomManager.toRoomPayload(leftRoom, nowMs),
+        }));
+      }
+    });
+  });
+
+  // Authoritative 20Hz race snapshot & timer broadcast
+  const ticker = setInterval(() => {
+    const nowMs = Date.now();
+    const updates = roomManager.tickActiveRooms(nowMs);
+    for (const upd of updates) {
+      if (upd.justFinished && upd.standings) {
+        broadcastRoom(upd.room.code, () => ({
+          type: 'room:race_finished',
+          room: roomManager.toRoomPayload(upd.room, nowMs),
+          standings: upd.standings!,
+        }));
+      } else {
+        const payload = roomManager.toRoomPayload(upd.room, nowMs);
+        broadcastRoom(upd.room.code, () => ({
+          type: 'race:snapshot',
+          remainingMs: payload.remainingMs,
+          countdownRemainingMs: payload.countdownMs,
+          players: payload.players,
+        }));
+      }
+    }
+  }, 50);
+
+  server.on('close', () => clearInterval(ticker));
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Racing Car 2027 server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

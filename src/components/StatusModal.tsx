@@ -7,7 +7,6 @@ import {
   ArrowRight,
   Star,
   Lock,
-  Map,
   XCircle,
   Users,
 } from 'lucide-react';
@@ -27,7 +26,6 @@ interface StatusModalProps {
   onNextLevel: (nextLevel: number) => void;
   onReturnTitle: () => void;
   onReturnOnlineLobby?: () => void;
-  onOpenMap: () => void;
   onOpenSettings: () => void;
 }
 
@@ -43,7 +41,6 @@ export function StatusModal({
   onNextLevel,
   onReturnTitle,
   onReturnOnlineLobby,
-  onOpenMap,
   onOpenSettings,
 }: StatusModalProps) {
   const isPodium = snapshot
@@ -337,11 +334,6 @@ export function StatusModal({
                     +{snapshot.expEarned} EXP
                   </span>
                 </div>
-                {snapshot.bombsHit > 0 && (
-                  <span className="font-bold text-orange-300 tabular-nums">
-                    {snapshot.bombsHit} impact{snapshot.bombsHit > 1 ? 's' : ''}
-                  </span>
-                )}
               </div>
 
               {/* Locked Next Terrain Warning when crossing 20-level gate without enough stars */}
@@ -392,17 +384,6 @@ export function StatusModal({
                       >
                         <span>Niveau Suivant · Niv. {nextLevel}</span>
                         <ArrowRight className="w-4 h-4" />
-                      </button>
-                    )}
-
-                    {snapshot.mode === 'solo' && snapshot.levelPassed && !canUnlockNext && (
-                      <button
-                        type="button"
-                        onClick={onOpenMap}
-                        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black italic uppercase tracking-wider text-xs cursor-pointer"
-                      >
-                        <Map className="w-4 h-4" />
-                        <span>Carte de l’Afrique ({totalStars}/{nextTerrain.requiredStars} ★)</span>
                       </button>
                     )}
 

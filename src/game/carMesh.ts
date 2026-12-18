@@ -36,10 +36,23 @@ let sharedGeos: {
   rearFascia: THREE.BufferGeometry;
   diffuser: THREE.BufferGeometry;
   tire: THREE.BufferGeometry;
-  rim: THREE.BufferGeometry;
+  rimBarrel: THREE.BufferGeometry;
+  rimRing: THREE.BufferGeometry;
+  rimSpoke: THREE.BufferGeometry;
+  rimHub: THREE.BufferGeometry;
+  caliper: THREE.BufferGeometry;
   taillightWing: THREE.BufferGeometry;
   taillightCenter: THREE.BufferGeometry;
+  rainLight: THREE.BufferGeometry;
   headlight: THREE.BufferGeometry;
+  drlStrip: THREE.BufferGeometry;
+  frontGrille: THREE.BufferGeometry;
+  splitterAccent: THREE.BufferGeometry;
+  canard: THREE.BufferGeometry;
+  sideVent: THREE.BufferGeometry;
+  sideAccent: THREE.BufferGeometry;
+  diffuserFin: THREE.BufferGeometry;
+  roofFin: THREE.BufferGeometry;
   flame: THREE.BufferGeometry;
   shadowPlane: THREE.BufferGeometry;
   stripe: THREE.BufferGeometry;
@@ -124,15 +137,35 @@ function ensureSharedGeometries() {
   const rearFascia = new THREE.BoxGeometry(1.78, 0.3, 0.14);
   const diffuser = new THREE.BoxGeometry(1.58, 0.18, 0.18);
 
-  const tire = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 22);
+  const tire = new THREE.CylinderGeometry(0.365, 0.365, 0.29, 24);
   tire.rotateZ(Math.PI / 2);
 
-  const rim = new THREE.CylinderGeometry(0.23, 0.23, 0.3, 12);
-  rim.rotateZ(Math.PI / 2);
+  const rimBarrel = new THREE.CylinderGeometry(0.235, 0.235, 0.25, 16);
+  rimBarrel.rotateZ(Math.PI / 2);
 
-  const taillightWing = new THREE.BoxGeometry(0.56, 0.075, 0.06);
-  const taillightCenter = new THREE.BoxGeometry(0.66, 0.032, 0.05);
-  const headlight = new THREE.BoxGeometry(0.44, 0.07, 0.08);
+  const rimRing = new THREE.TorusGeometry(0.23, 0.024, 8, 22);
+  rimRing.rotateY(Math.PI / 2);
+
+  const rimSpoke = new THREE.BoxGeometry(0.032, 0.21, 0.044);
+
+  const rimHub = new THREE.CylinderGeometry(0.064, 0.064, 0.06, 12);
+  rimHub.rotateZ(Math.PI / 2);
+
+  const caliper = new THREE.BoxGeometry(0.07, 0.14, 0.11);
+
+  const taillightWing = new THREE.BoxGeometry(0.58, 0.068, 0.06);
+  const taillightCenter = new THREE.BoxGeometry(0.72, 0.032, 0.055);
+  const rainLight = new THREE.BoxGeometry(0.14, 0.045, 0.05);
+  const headlight = new THREE.BoxGeometry(0.38, 0.062, 0.08);
+  const drlStrip = new THREE.BoxGeometry(0.42, 0.024, 0.085);
+
+  const frontGrille = new THREE.BoxGeometry(1.18, 0.16, 0.09);
+  const splitterAccent = new THREE.BoxGeometry(1.88, 0.026, 0.12);
+  const canard = new THREE.BoxGeometry(0.16, 0.036, 0.22);
+  const sideVent = new THREE.BoxGeometry(0.08, 0.21, 0.54);
+  const sideAccent = new THREE.BoxGeometry(0.05, 0.038, 1.85);
+  const diffuserFin = new THREE.BoxGeometry(0.042, 0.18, 0.22);
+  const roofFin = new THREE.BoxGeometry(0.045, 0.17, 0.68);
 
   const flame = new THREE.ConeGeometry(0.14, 0.95, 10);
   flame.rotateX(Math.PI / 2);
@@ -192,10 +225,23 @@ function ensureSharedGeometries() {
     rearFascia,
     diffuser,
     tire,
-    rim,
+    rimBarrel,
+    rimRing,
+    rimSpoke,
+    rimHub,
+    caliper,
     taillightWing,
     taillightCenter,
+    rainLight,
     headlight,
+    drlStrip,
+    frontGrille,
+    splitterAccent,
+    canard,
+    sideVent,
+    sideAccent,
+    diffuserFin,
+    roofFin,
     flame,
     shadowPlane,
     stripe,
@@ -245,10 +291,11 @@ export function createSupercarMesh(options: {
 
   const bodyMaterial = new THREE.MeshPhysicalMaterial({
     color: options.bodyColor,
-    metalness: 0.68,
-    roughness: 0.22,
+    metalness: 0.74,
+    roughness: 0.17,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.07,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.45,
   });
   disposables.push(bodyMaterial);
 
@@ -264,11 +311,12 @@ export function createSupercarMesh(options: {
   chassisGroup.add(flareMesh);
 
   const glassMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x0b111e,
-    metalness: 0.25,
-    roughness: 0.07,
+    color: 0x050a14,
+    metalness: 0.42,
+    roughness: 0.05,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 1.6,
   });
   disposables.push(glassMaterial);
 
@@ -278,9 +326,9 @@ export function createSupercarMesh(options: {
   chassisGroup.add(canopyMesh);
 
   const carbonMaterial = new THREE.MeshStandardMaterial({
-    color: 0x12151e,
-    metalness: 0.28,
-    roughness: 0.72,
+    color: 0x10141d,
+    metalness: 0.34,
+    roughness: 0.64,
   });
   disposables.push(carbonMaterial);
 
@@ -292,16 +340,44 @@ export function createSupercarMesh(options: {
   diffuserMesh.position.set(0, 0.3, 2.17);
   chassisGroup.add(diffuserMesh);
 
-  // Brand Body Style Aero Trim Parts
+  for (const fx of [-0.42, -0.14, 0.14, 0.42]) {
+    const fin = new THREE.Mesh(geos.diffuserFin, carbonMaterial);
+    fin.position.set(fx, 0.25, 2.23);
+    chassisGroup.add(fin);
+  }
+
+  // Brand Body Style Aero Trim Parts, Front Grille & Canards
+  const frontGrilleMesh = new THREE.Mesh(geos.frontGrille, carbonMaterial);
+  frontGrilleMesh.position.set(0, 0.33, -2.14);
+  chassisGroup.add(frontGrilleMesh);
+
   const splitterMesh = new THREE.Mesh(geos.splitter, carbonMaterial);
   splitterMesh.position.set(0, 0.22, -2.1);
   chassisGroup.add(splitterMesh);
+
+  const canardL = new THREE.Mesh(geos.canard, carbonMaterial);
+  canardL.position.set(-0.92, 0.34, -1.94);
+  canardL.rotation.set(0.08, 0.26, -0.12);
+  const canardR = new THREE.Mesh(geos.canard, carbonMaterial);
+  canardR.position.set(0.92, 0.34, -1.94);
+  canardR.rotation.set(0.08, -0.26, 0.12);
+  chassisGroup.add(canardL, canardR);
 
   const skirtL = new THREE.Mesh(geos.skirt, carbonMaterial);
   skirtL.position.set(-0.98, 0.22, 0.0);
   const skirtR = new THREE.Mesh(geos.skirt, carbonMaterial);
   skirtR.position.set(0.98, 0.22, 0.0);
   chassisGroup.add(skirtL, skirtR);
+
+  const sideVentL = new THREE.Mesh(geos.sideVent, carbonMaterial);
+  sideVentL.position.set(-0.96, 0.48, 0.56);
+  const sideVentR = new THREE.Mesh(geos.sideVent, carbonMaterial);
+  sideVentR.position.set(0.96, 0.48, 0.56);
+  chassisGroup.add(sideVentL, sideVentR);
+
+  const roofFinMesh = new THREE.Mesh(geos.roofFin, carbonMaterial);
+  roofFinMesh.position.set(0, 1.13, 0.96);
+  chassisGroup.add(roofFinMesh);
 
   const hoodBulgeMesh = new THREE.Mesh(geos.hoodBulge, carbonMaterial);
   hoodBulgeMesh.position.set(0, 0.67, -1.22);
@@ -364,17 +440,28 @@ export function createSupercarMesh(options: {
   mirrorR.position.set(1.0, 0.79, -0.42);
   chassisGroup.add(mirrorL, mirrorR);
 
-  // Racing Livery Stripe
+  // Racing Livery Stripe, Splitter Lip & Side Sill Accents
   const accentMaterial = new THREE.MeshStandardMaterial({
     color: options.accentColor,
-    metalness: 0.35,
-    roughness: 0.35,
+    metalness: 0.48,
+    roughness: 0.28,
+    envMapIntensity: 1.2,
   });
   disposables.push(accentMaterial);
 
   const stripeMesh = new THREE.Mesh(geos.stripe, accentMaterial);
   stripeMesh.position.set(0, 0.815, 1.32);
   chassisGroup.add(stripeMesh);
+
+  const splitterAccentMesh = new THREE.Mesh(geos.splitterAccent, accentMaterial);
+  splitterAccentMesh.position.set(0, 0.235, -2.23);
+  chassisGroup.add(splitterAccentMesh);
+
+  const sideAccentL = new THREE.Mesh(geos.sideAccent, accentMaterial);
+  sideAccentL.position.set(-1.01, 0.23, 0);
+  const sideAccentR = new THREE.Mesh(geos.sideAccent, accentMaterial);
+  sideAccentR.position.set(1.01, 0.23, 0);
+  chassisGroup.add(sideAccentL, sideAccentR);
 
   // Custom Text Livery Decal CanvasTexture
   const decalCanvas = document.createElement('canvas');
@@ -431,24 +518,31 @@ export function createSupercarMesh(options: {
   wingDecalMesh.visible = false;
   chassisGroup.add(wingDecalMesh);
 
-  // LED Headlights & Taillights
+  // LED Projector Headlights, Sharp DRL Brows & Signature Taillights
   const headMat = new THREE.MeshStandardMaterial({
-    color: 0xe0f2fe,
+    color: 0xf0f9ff,
     emissive: 0xbae6fd,
-    emissiveIntensity: 2.2,
-    roughness: 0.15,
+    emissiveIntensity: 2.5,
+    roughness: 0.12,
   });
   disposables.push(headMat);
   const headLeft = new THREE.Mesh(geos.headlight, headMat);
-  headLeft.position.set(-0.62, 0.46, -2.13);
+  headLeft.position.set(-0.64, 0.46, -2.14);
   const headRight = new THREE.Mesh(geos.headlight, headMat);
-  headRight.position.set(0.62, 0.46, -2.13);
-  chassisGroup.add(headLeft, headRight);
+  headRight.position.set(0.64, 0.46, -2.14);
+
+  const drlLeft = new THREE.Mesh(geos.drlStrip, headMat);
+  drlLeft.position.set(-0.66, 0.515, -2.12);
+  drlLeft.rotation.z = 0.12;
+  const drlRight = new THREE.Mesh(geos.drlStrip, headMat);
+  drlRight.position.set(0.66, 0.515, -2.12);
+  drlRight.rotation.z = -0.12;
+  chassisGroup.add(headLeft, headRight, drlLeft, drlRight);
 
   const tailMat = new THREE.MeshStandardMaterial({
     color: 0xff2b45,
     emissive: 0xff1633,
-    emissiveIntensity: options.isPlayer ? 3.2 : 2.4,
+    emissiveIntensity: options.isPlayer ? 3.4 : 2.5,
     roughness: 0.15,
   });
   disposables.push(tailMat);
@@ -461,7 +555,9 @@ export function createSupercarMesh(options: {
   tailRight.rotation.z = -0.06;
   const tailCenter = new THREE.Mesh(geos.taillightCenter, tailMat);
   tailCenter.position.set(0, 0.59, 2.25);
-  chassisGroup.add(tailLeft, tailRight, tailCenter);
+  const rainLightMesh = new THREE.Mesh(geos.rainLight, tailMat);
+  rainLightMesh.position.set(0, 0.37, 2.27);
+  chassisGroup.add(tailLeft, tailRight, tailCenter, rainLightMesh);
 
   // Exhaust & Nitro Flames
   const chromeMat = new THREE.MeshStandardMaterial({
@@ -520,49 +616,80 @@ export function createSupercarMesh(options: {
   disposables.push(flameMat);
 
   const nitroFlames: THREE.Mesh[] = [];
-  for (const ex of [-0.46, 0.46]) {
+  for (const ex of [-0.56, -0.39, 0.39, 0.56]) {
     const pipe = new THREE.Mesh(geos.exhaust, chromeMat);
     pipe.position.set(ex, 0.31, 2.22);
     chassisGroup.add(pipe);
-
+  }
+  for (const fx of [-0.475, 0.475]) {
     const flameMesh = new THREE.Mesh(geos.flame, flameMat);
-    flameMesh.position.set(ex, 0.31, 2.75);
+    flameMesh.position.set(fx, 0.31, 2.75);
     flameMesh.visible = false;
     chassisGroup.add(flameMesh);
     nitroFlames.push(flameMesh);
   }
 
-  // Wheels
+  // Sculpted 5-Spoke Racing Wheels + Performance Brake Calipers
   const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x15171c,
-    roughness: 0.88,
-    metalness: 0.05,
+    color: 0x13161b,
+    roughness: 0.86,
+    metalness: 0.06,
   });
   const rimMaterial = new THREE.MeshStandardMaterial({
-    color: 0xcbd5e1,
-    metalness: 0.88,
-    roughness: 0.22,
+    color: 0xdbe2ea,
+    metalness: 0.92,
+    roughness: 0.16,
+    envMapIntensity: 1.35,
   });
-  disposables.push(tireMat, rimMaterial);
+  const caliperMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    metalness: 0.55,
+    roughness: 0.25,
+  });
+  disposables.push(tireMat, rimMaterial, caliperMat);
 
   const wheelCoords: Array<[number, number, number, boolean]> = [
-    [-0.96, 0.36, -1.36, true],
-    [0.96, 0.36, -1.36, true],
-    [-1.0, 0.36, 1.36, false],
-    [1.0, 0.36, 1.36, false],
+    [-0.96, 0.365, -1.36, true],
+    [0.96, 0.365, -1.36, true],
+    [-1.0, 0.365, 1.36, false],
+    [1.0, 0.365, 1.36, false],
   ];
 
   const frontWheels: THREE.Group[] = [];
   const allWheels: THREE.Group[] = [];
 
   for (const [wx, wy, wz, isFront] of wheelCoords) {
+    const sideSign = wx < 0 ? -1 : 1;
     const wheelPivot = new THREE.Group();
     wheelPivot.position.set(wx, wy, wz);
 
+    // children[0]: Rotating Tire
     const tireMesh = new THREE.Mesh(geos.tire, tireMat);
     tireMesh.castShadow = true;
-    const rimMesh = new THREE.Mesh(geos.rim, rimMaterial);
-    wheelPivot.add(tireMesh, rimMesh);
+
+    // children[1]: Rotating 5-Spoke Alloy Rim Group
+    const rimGroup = new THREE.Group();
+    const barrelMesh = new THREE.Mesh(geos.rimBarrel, carbonMaterial);
+    const outerRingMesh = new THREE.Mesh(geos.rimRing, rimMaterial);
+    outerRingMesh.position.set(sideSign * 0.14, 0, 0);
+    const centerHubMesh = new THREE.Mesh(geos.rimHub, accentMaterial);
+    centerHubMesh.position.set(sideSign * 0.135, 0, 0);
+    rimGroup.add(barrelMesh, outerRingMesh, centerHubMesh);
+
+    for (let k = 0; k < 5; k++) {
+      const spokePivot = new THREE.Group();
+      spokePivot.rotation.x = (k * Math.PI * 2) / 5;
+      const spokeMesh = new THREE.Mesh(geos.rimSpoke, rimMaterial);
+      spokeMesh.position.set(sideSign * 0.132, 0.115, 0);
+      spokePivot.add(spokeMesh);
+      rimGroup.add(spokePivot);
+    }
+
+    // children[2]: Stationary Performance Brake Caliper
+    const caliperMesh = new THREE.Mesh(geos.caliper, caliperMat);
+    caliperMesh.position.set(sideSign * 0.06, 0.08, 0.08);
+
+    wheelPivot.add(tireMesh, rimGroup, caliperMesh);
 
     root.add(wheelPivot);
     allWheels.push(wheelPivot);

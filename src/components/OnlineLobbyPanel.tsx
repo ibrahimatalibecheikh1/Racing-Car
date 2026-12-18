@@ -174,7 +174,7 @@ export function OnlineLobbyPanel({
                 Créer une salle privée
               </span>
               <span className="text-[10px] font-bold text-slate-400">
-                Sans IA · Amis uniquement
+                Amis uniquement
               </span>
             </div>
 

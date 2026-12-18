@@ -303,9 +303,6 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
       // Speed boost pad ("Vitesse") or Nitro pad
       const padKind: TrackItemKind = rand() < 0.55 ? 'speed_pad' : 'nitro_pad';
       items.push({ id: nextId++, kind: padKind, s, laneX, collected: false });
-    } else if (roll < diff.obstacleRatio + 0.46 && mode !== 'timetrial') {
-      // Bomb refill crate
-      items.push({ id: nextId++, kind: 'bomb_crate', s, laneX, collected: false });
     } else {
       // Arc of 2-3 gold coins
       const count = 2 + Math.floor(rand() * 2);
@@ -491,7 +488,7 @@ export function createInitialRaceState(
               aiLaneTarget: r.startLane,
               aiLaneTimer: 1.5 + idx * 0.4,
               rivalAbilityTimer: 2.8 + idx * 1.15,
-              rivalBombsAmmo: 2 + Math.floor((level - 1) / 4),
+              rivalBombsAmmo: 0,
               scrapeCooldown: 0,
               obstacleHitCooldown: 0,
               hitFlashTimer: 0,
@@ -539,18 +536,9 @@ export function createInitialRaceState(
     finishSnapshot: null,
     events: [],
     trackItems: generateTrackItems(seed, mode, level),
-    bombs: Array.from({ length: 16 }, (_, i) => ({
-      id: i,
-      active: false,
-      ownerIsPlayer: true,
-      isDouble: false,
-      s: 0,
-      laneX: 0,
-      speedMps: 0,
-      life: 0,
-    })),
-    bombsAmmo: mode === 'timetrial' ? 0 : stats.startingBombs,
-    maxBombs: mode === 'timetrial' ? 0 : stats.startingBombs + 3,
+    bombs: [],
+    bombsAmmo: 0,
+    maxBombs: 0,
     bombCooldown: 0,
     bombsHit: 0,
     coinsCollected: 0,
@@ -730,67 +718,15 @@ export function stepRaceSimulation(
   }
   state.isDrafting = drafting;
 
-  // Bomb launch actions (Single Bomb or Double Bomb)
-  if (player.explodedTimer <= 0 && state.bombCooldown <= 0 && state.mode !== 'timetrial') {
-    if (input.fireDoubleBombJustPressed && state.bombsAmmo >= 2) {
-      const inactive = state.bombs.filter((b) => !b.active);
-      if (inactive.length >= 2) {
-        state.bombsAmmo -= 2;
-        state.bombCooldown = 0.55;
-        const offsets = [-0.65, 0.65];
-        for (let k = 0; k < 2; k++) {
-          const slot = inactive[k];
-          slot.active = true;
-          slot.ownerIsPlayer = true;
-          slot.isDouble = true;
-          slot.s = player.s + 3.2;
-          slot.laneX = Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, player.laneX + offsets[k]));
-          slot.speedMps = Math.max(player.speedMps + 48, 108);
-          slot.life = 3.2;
-        }
-        state.events.push({
-          type: 'bomb_launch',
-          x: 0,
-          s: player.s + 3.2,
-          laneX: player.laneX,
-          intensity: 1,
-          isDouble: true,
-        });
-      }
-    } else if (input.fireBombJustPressed && state.bombsAmmo >= 1) {
-      const slot = state.bombs.find((b) => !b.active);
-      if (slot) {
-        state.bombsAmmo -= 1;
-        state.bombCooldown = 0.45;
-        slot.active = true;
-        slot.ownerIsPlayer = true;
-        slot.isDouble = false;
-        slot.s = player.s + 3.2;
-        slot.laneX = player.laneX;
-        slot.speedMps = Math.max(player.speedMps + 44, 102);
-        slot.life = 3.2;
-        state.events.push({
-          type: 'bomb_launch',
-          x: 0,
-          s: slot.s,
-          laneX: slot.laneX,
-          intensity: 1,
-          isDouble: false,
-        });
-      }
-    }
-  }
-
-  // Forward speed, steering, boost & items (suspended cleanly during 4s explosion recovery)
+  // Forward speed, steering, boost & items
   const boostMaxMps = 318 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
   const superPadMaxMps = 345 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
   const normalMaxMps = (drafting ? 260 : 244) / MPS_TO_KMH + state.playerTopSpeedBonusMps;
 
   if (player.explodedTimer > 0) {
-    state.isBoosting = false;
-    player.speedMps = 0;
-    player.lateralVel = 0;
-  } else {
+    player.explodedTimer = 0;
+  }
+  {
     // Nitro boost logic
     const canStartBoost = state.isBoosting ? state.nitro > 0.5 : state.nitro >= 10;
     const wantsBoost = input.boostHeld && !input.brakeHeld && canStartBoost;
@@ -1005,18 +941,6 @@ export function stepRaceSimulation(
             intensity: 0.9,
           });
         }
-      } else if (item.kind === 'bomb_crate') {
-        if (ds < 2.4 && dl < 1.65) {
-          item.collected = true;
-          state.bombsAmmo = Math.min(state.maxBombs, state.bombsAmmo + 1);
-          state.events.push({
-            type: 'bomb_pickup',
-            x: 0,
-            s: item.s,
-            laneX: item.laneX,
-            intensity: 0.8,
-          });
-        }
       }
     }
   }
@@ -1037,42 +961,14 @@ export function stepRaceSimulation(
       continue;
     }
 
-    // Rival AI tactical abilities: Bomb launch, Turbo burst, and Shield activation
+    // Rival AI tactical abilities: Turbo burst and Shield activation
     if (rival.stunTimer <= 0 && rival.s > 36 && rival.s < TRACK_LENGTH - 90) {
       rival.rivalAbilityTimer -= dt;
       if (rival.rivalAbilityTimer <= 0) {
         const cooldownBase = Math.max(3.4, 6.6 - state.level * 0.1);
         rival.rivalAbilityTimer = cooldownBase + (i % 3) * 0.85;
 
-        const distToPlayer = player.s - rival.s;
-        const nearPlayerBehind = distToPlayer > 5 && distToPlayer < 46;
-        const nearPlayerAhead = distToPlayer < -5 && distToPlayer > -34;
-
-        if ((nearPlayerBehind || nearPlayerAhead) && rival.rivalBombsAmmo > 0) {
-          const slot = state.bombs.find((b) => !b.active);
-          if (slot) {
-            rival.rivalBombsAmmo -= 1;
-            slot.active = true;
-            slot.ownerIsPlayer = false;
-            slot.isDouble = false;
-            slot.laneX = rival.laneX;
-            if (nearPlayerBehind) {
-              slot.s = rival.s + 3.2;
-              slot.speedMps = Math.max(rival.speedMps + 34, 92);
-            } else {
-              slot.s = rival.s - 3.2;
-              slot.speedMps = Math.max(18, rival.speedMps * 0.42);
-            }
-            slot.life = 2.8;
-            state.events.push({
-              type: 'bomb_launch',
-              x: 0,
-              s: slot.s,
-              laneX: slot.laneX,
-              intensity: 0.75,
-            });
-          }
-        } else if (rival.shieldTimer <= 0 && (rival.aiStyle === 'blocker' || i % 2 === 1)) {
+        if (rival.shieldTimer <= 0 && (rival.aiStyle === 'blocker' || i % 2 === 1)) {
           rival.shieldTimer = 5.5;
           state.events.push({
             type: 'shield_pickup',
@@ -1159,150 +1055,7 @@ export function stepRaceSimulation(
     }
   }
 
-  // Update thrown bomb projectiles (player bombs vs rivals; rival bombs vs player)
-  for (let b = 0; b < state.bombs.length; b++) {
-    const bomb = state.bombs[b];
-    if (!bomb.active) continue;
-    bomb.life -= dt;
-    const maxSBound = state.mode === 'online' ? ONLINE_MAX_TRACK_LENGTH : TRACK_LENGTH;
-    if (bomb.life <= 0 || bomb.s > maxSBound + 40 || bomb.s < -20) {
-      bomb.active = false;
-      continue;
-    }
-
-    if (bomb.ownerIsPlayer) {
-      let nearestRival: RacerState | null = null;
-      let nearestDist = 75;
-      for (let i = 0; i < state.racers.length; i++) {
-        if (i === state.playerIndex) continue;
-        const r = state.racers[i];
-        if (r.explodedTimer > 0 || r.altitudeY > 1.2) continue;
-        const ds = r.s - bomb.s;
-        if (ds > -1 && ds < nearestDist && Math.abs(r.laneX - bomb.laneX) < 3.2) {
-          nearestDist = ds;
-          nearestRival = r;
-        }
-      }
-      if (nearestRival) {
-        bomb.laneX += (nearestRival.laneX - bomb.laneX) * (1 - Math.exp(-6.5 * dt));
-      }
-      bomb.s += bomb.speedMps * dt;
-
-      for (let i = 0; i < state.racers.length; i++) {
-        if (i === state.playerIndex) continue;
-        const r = state.racers[i];
-        if (r.altitudeY > 1.2 || r.explodedTimer > 0 || r.respawnProtectionTimer > 0) continue;
-        if (Math.abs(bomb.s - r.s) < 3.4 && Math.abs(bomb.laneX - r.laneX) < 1.95) {
-          bomb.active = false;
-          if (r.shieldTimer > 0) {
-            r.shieldTimer = 0;
-            r.hitFlashTimer = 0.14;
-            state.events.push({
-              type: 'shield_block',
-              x: 0,
-              s: r.s,
-              laneX: r.laneX,
-              intensity: 0.85,
-            });
-          } else {
-            const triggersExplosion = Boolean(bomb.isDouble) || r.recentBombHits >= 1;
-            if (triggersExplosion) {
-              r.explodedTimer = 4.0;
-              r.speedMps = 0;
-              r.recentBombHits = 0;
-              r.recentBombWindowTimer = 0;
-              r.hitFlashTimer = 0.28;
-            } else {
-              r.stunTimer = 1.85;
-              r.recentBombHits = 1;
-              r.recentBombWindowTimer = 4.0;
-              r.hitFlashTimer = 0.22;
-              r.speedMps = Math.max(26, r.speedMps * 0.5);
-            }
-            state.bombsHit += 1;
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + (triggersExplosion ? 0.55 : 0.3));
-            state.events.push({
-              type: 'explosion',
-              x: 0,
-              s: r.s,
-              laneX: r.laneX,
-              intensity: 1,
-              isDouble: triggersExplosion,
-            });
-            if (r.isRemoteHuman) {
-              state.events.push({
-                type: 'bomb_hit_remote',
-                x: 0,
-                s: r.s,
-                laneX: r.laneX,
-                intensity: 1,
-                targetId: r.id,
-                isDouble: triggersExplosion,
-              });
-            }
-          }
-          break;
-        }
-      }
-    } else {
-      // Rival bomb targeting lane near player
-      if (Math.abs(player.s - bomb.s) < 38 && player.explodedTimer <= 0 && player.altitudeY <= 1.2) {
-        bomb.laneX += (player.laneX - bomb.laneX) * (1 - Math.exp(-2.2 * dt));
-      }
-      bomb.s += bomb.speedMps * dt;
-
-      if (
-        player.altitudeY <= 1.2 &&
-        player.explodedTimer <= 0 &&
-        player.respawnProtectionTimer <= 0 &&
-        Math.abs(bomb.s - player.s) < 2.9 &&
-        Math.abs(bomb.laneX - player.laneX) < 1.75
-      ) {
-        bomb.active = false;
-        if (player.shieldTimer > 0) {
-          player.shieldTimer = 0;
-          player.hitFlashTimer = 0.14;
-          state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.25);
-          state.events.push({
-            type: 'shield_block',
-            x: 0,
-            s: player.s,
-            laneX: player.laneX,
-            intensity: 0.95,
-          });
-        } else {
-          const triggersExplosion = Boolean(bomb.isDouble) || player.recentBombHits >= 1;
-          if (triggersExplosion) {
-            player.explodedTimer = 4.0;
-            player.speedMps = 0;
-            player.recentBombHits = 0;
-            player.recentBombWindowTimer = 0;
-            player.hitFlashTimer = 0.3;
-            state.cameraTrauma = 1.0;
-            state.hitstopTimer = 0.06;
-          } else {
-            const retention = 0.58 + state.playerReliabilityFactor * 0.18;
-            player.speedMps = Math.max(24, player.speedMps * retention);
-            player.recentBombHits = 1;
-            player.recentBombWindowTimer = 4.0;
-            player.hitFlashTimer = 0.24;
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.72);
-            state.hitstopTimer = 0.045;
-          }
-          state.events.push({
-            type: 'explosion',
-            x: 0,
-            s: player.s,
-            laneX: player.laneX,
-            intensity: 1,
-            isDouble: triggersExplosion,
-          });
-        }
-      }
-    }
-  }
-
-  // Car-to-car collisions (skipped if either car is airborne or recovering from explosion)
+  // Car-to-car collisions (skipped if either car is airborne)
   for (let i = 0; i < state.racers.length; i++) {
     for (let j = i + 1; j < state.racers.length; j++) {
       const a = state.racers[i];

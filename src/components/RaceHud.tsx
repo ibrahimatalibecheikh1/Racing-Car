@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Pause, Volume2, VolumeX, Settings, Bomb, Shield, Zap, Flame, Feather } from 'lucide-react';
+import { Pause, Volume2, VolumeX, Settings, Shield, Zap, Feather } from 'lucide-react';
 import type { SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
 
@@ -9,7 +9,6 @@ export interface HudDomRefs {
   timerText: HTMLSpanElement | null;
   speedText: HTMLSpanElement | null;
   coinsText: HTMLSpanElement | null;
-  bombsText: HTMLSpanElement | null;
   zoneLabelText: HTMLSpanElement | null;
   nitroBarFill: HTMLDivElement | null;
   progressDot: HTMLDivElement | null;
@@ -17,8 +16,6 @@ export interface HudDomRefs {
   shieldBanner: HTMLDivElement | null;
   speedBanner: HTMLDivElement | null;
   flightBanner: HTMLDivElement | null;
-  explosionOverlay: HTMLDivElement | null;
-  explosionTimerText: HTMLSpanElement | null;
   countdownOverlay: HTMLDivElement | null;
   countdownText: HTMLSpanElement | null;
   sliderThumb: HTMLDivElement | null;
@@ -37,8 +34,6 @@ interface RaceHudProps {
   onOpenSettings: () => void;
   onSliderInput: (normalized: number | null) => void;
   onBoostChange: (active: boolean) => void;
-  onFireBomb: () => void;
-  onFireDoubleBomb: () => void;
 }
 
 export function RaceHud({
@@ -53,8 +48,6 @@ export function RaceHud({
   onOpenSettings,
   onSliderInput,
   onBoostChange,
-  onFireBomb,
-  onFireDoubleBomb,
 }: RaceHudProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -295,27 +288,6 @@ export function RaceHud({
 
         <div
           ref={(el) => {
-            hudRefs.current.explosionOverlay = el;
-          }}
-          data-testid="explosion-respawn-overlay"
-          className="hidden pointer-events-none select-none flex flex-col items-center gap-1 px-4 py-2.5 rounded-xl bg-rose-950/92 border border-orange-400/80 shadow-[0_0_24px_rgba(249,115,22,0.55)]"
-        >
-          <div className="flex items-center gap-1.5 text-sm font-black italic uppercase tracking-widest text-orange-300">
-            <Flame className="w-4 h-4 text-orange-400" />
-            <span>EXPLOSION !</span>
-          </div>
-          <span
-            ref={(el) => {
-              hudRefs.current.explosionTimerText = el;
-            }}
-            className="text-xs font-extrabold uppercase tracking-wider text-white tabular-nums"
-          >
-            Reprise dans 4s
-          </span>
-        </div>
-
-        <div
-          ref={(el) => {
             hudRefs.current.flightBanner = el;
           }}
           data-testid="flight-banner"
@@ -353,52 +325,10 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Bottom Steering Dock + Nitro + Bomb Launcher (Zero bottom instruction text) */}
+      {/* Bottom Steering Dock + Nitro */}
       <div className="px-4 pb-4 flex flex-col items-center gap-2">
         <div className="w-full flex items-center justify-end gap-2 px-1">
           <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
-            {mode !== 'timetrial' && (
-              <>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="fire-double-bomb-btn"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onFireDoubleBomb();
-                  }}
-                  aria-label="Lancer une double bombe"
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-rose-600/95 hover:bg-rose-500 active:scale-95 text-white border border-amber-300/60 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
-                >
-                  <Flame className="w-3 h-3 text-amber-300" />
-                  <span>2x BOMBE</span>
-                </button>
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  data-testid="fire-bomb-btn"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onFireBomb();
-                  }}
-                  aria-label="Lancer une bombe"
-                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-orange-500/95 hover:bg-orange-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
-                >
-                  <Bomb className="w-3.5 h-3.5" />
-                  <span>BOMBE</span>
-                  <span
-                    ref={(el) => {
-                      hudRefs.current.bombsText = el;
-                    }}
-                    data-testid="hud-bombs"
-                    className="tabular-nums font-black"
-                  >
-                    3
-                  </span>
-                </button>
-              </>
-            )}
-
             <button
               type="button"
               tabIndex={-1}
@@ -407,7 +337,7 @@ export function RaceHud({
               onPointerCancel={() => onBoostChange(false)}
               onPointerLeave={() => onBoostChange(false)}
               aria-label="Activer le Nitro"
-              className="px-2.5 py-1 rounded bg-cyan-500/90 hover:bg-cyan-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
+              className="px-3 py-1 rounded bg-cyan-500/90 hover:bg-cyan-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
             >
               NITRO
             </button>

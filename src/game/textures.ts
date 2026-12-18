@@ -14,6 +14,7 @@ export interface ProceduralTextures {
   contactShadowMap: THREE.CanvasTexture;
   finishBannerMap: THREE.CanvasTexture;
   skyMap: THREE.CanvasTexture;
+  sunHaloMap: THREE.CanvasTexture;
   billboardMaps: THREE.CanvasTexture[];
   roadFlagMaps: THREE.CanvasTexture[];
   dispose: () => void;
@@ -164,6 +165,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rctx.fillStyle = '#f1f5f9';
   rctx.fillRect(336, 0, 6, 175);
   rctx.fillRect(336, 256, 6, 175);
+
+  // Subtle reflective road cat-eyes along lane lines
+  for (let cy = 40; cy < 512; cy += 128) {
+    rctx.fillStyle = '#fef08a';
+    rctx.fillRect(169, cy, 8, 8);
+    rctx.fillStyle = '#e0f2fe';
+    rctx.fillRect(335, cy, 8, 8);
+  }
 
   const asphaltMap = new THREE.CanvasTexture(roadCanvas);
   asphaltMap.colorSpace = THREE.SRGBColorSpace;
@@ -428,23 +437,55 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const finishBannerMap = new THREE.CanvasTexture(finCanvas);
   finishBannerMap.colorSpace = THREE.SRGBColorSpace;
 
-  // 7. Sunset Urban Sky Backdrop Gradient
+  // 7. Sunset Urban Sky Backdrop Gradient + Soft Horizon Cloud Bands
   const skyCanvas = document.createElement('canvas');
-  skyCanvas.width = 32;
+  skyCanvas.width = 512;
   skyCanvas.height = 512;
   const skCtx = skyCanvas.getContext('2d')!;
   const skyGrad = skCtx.createLinearGradient(0, 0, 0, 512);
-  skyGrad.addColorStop(0.0, '#121c38');
-  skyGrad.addColorStop(0.28, '#283d6b');
-  skyGrad.addColorStop(0.46, '#6e4e6e');
-  skyGrad.addColorStop(0.58, '#d97a54');
-  skyGrad.addColorStop(0.68, '#ffbe6b');
+  skyGrad.addColorStop(0.0, '#0f172a');
+  skyGrad.addColorStop(0.26, '#233863');
+  skyGrad.addColorStop(0.45, '#5f466b');
+  skyGrad.addColorStop(0.57, '#d97a54');
+  skyGrad.addColorStop(0.67, '#ffc470');
   skyGrad.addColorStop(0.82, '#2d2538');
   skyGrad.addColorStop(1.0, '#0f1420');
   skCtx.fillStyle = skyGrad;
-  skCtx.fillRect(0, 0, 32, 512);
+  skCtx.fillRect(0, 0, 512, 512);
+
+  // Soft twilight cloud wisps wrapping seamlessly horizontally
+  for (let c = 0; c < 18; c++) {
+    const cx = (c * 79) % 512;
+    const cy = 212 + ((c * 29) % 72);
+    const rx = 44 + ((c * 17) % 48);
+    const ry = 8 + ((c * 7) % 10);
+    const cGrad = skCtx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+    cGrad.addColorStop(0, c % 2 === 0 ? 'rgba(255, 212, 160, 0.22)' : 'rgba(186, 210, 255, 0.14)');
+    cGrad.addColorStop(1, 'rgba(255, 200, 140, 0)');
+    skCtx.fillStyle = cGrad;
+    skCtx.beginPath();
+    skCtx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    skCtx.fill();
+  }
+
   const skyMap = new THREE.CanvasTexture(skyCanvas);
   skyMap.colorSpace = THREE.SRGBColorSpace;
+  skyMap.wrapS = THREE.RepeatWrapping;
+
+  // 7B. Radial Luminous Sun Halo / Corona
+  const haloCanvas = document.createElement('canvas');
+  haloCanvas.width = 256;
+  haloCanvas.height = 256;
+  const hCtx = haloCanvas.getContext('2d')!;
+  const haloGrad = hCtx.createRadialGradient(128, 128, 8, 128, 128, 126);
+  haloGrad.addColorStop(0.0, 'rgba(255, 248, 220, 0.96)');
+  haloGrad.addColorStop(0.24, 'rgba(255, 204, 118, 0.68)');
+  haloGrad.addColorStop(0.55, 'rgba(255, 138, 72, 0.22)');
+  haloGrad.addColorStop(1.0, 'rgba(255, 110, 48, 0)');
+  hCtx.fillStyle = haloGrad;
+  hCtx.fillRect(0, 0, 256, 256);
+  const sunHaloMap = new THREE.CanvasTexture(haloCanvas);
+  sunHaloMap.colorSpace = THREE.SRGBColorSpace;
 
   // 8. Roadside & Portal Racing Billboards (5 high-contrast sponsor panels)
   const billboardConfigs: Array<{
@@ -493,7 +534,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       accent: '#10b981',
       tag: 'CHAMPIONNAT 2027',
       title: 'RACING CAR 2027',
-      sub: 'TURBO · BOUCLIER · BOMBES',
+      sub: 'TURBO · BOUCLIER · VOLANT',
     },
   ];
 
@@ -574,6 +615,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     contactShadowMap,
     finishBannerMap,
     skyMap,
+    sunHaloMap,
     billboardMaps,
     roadFlagMaps,
     dispose: () => {
@@ -589,6 +631,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       contactShadowMap.dispose();
       finishBannerMap.dispose();
       skyMap.dispose();
+      sunHaloMap.dispose();
       billboardMaps.forEach((t) => t.dispose());
       roadFlagMaps.forEach((t) => t.dispose());
     },

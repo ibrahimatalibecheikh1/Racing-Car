@@ -11,10 +11,10 @@ import {
   type RoadZoneType,
   type TrackSample,
 } from './trackMath';
-import { createProceduralTextures, type ProceduralTextures } from './textures';
+import { createProceduralTextures, drawFlagArtwork, type ProceduralTextures } from './textures';
 import { createSupercarMesh, type CarMeshRig } from './carMesh';
 import { CAR_CATALOG, getEquippedCarSpec, getTerrainForLevel, type PlayerProfile } from './profile';
-import type { RaceWorldState } from './raceEngine';
+import type { RaceWorldState, RacerState } from './raceEngine';
 import type { OnlinePlayerAppearance } from '../shared/multiplayerTypes';
 
 const _sample: TrackSample = {
@@ -179,7 +179,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.04;
+  renderer.toneMappingExposure = 1.08;
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.setSize(width, height);
   renderer.shadowMap.enabled = !isSoftwareGl;
@@ -190,7 +190,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xc8785c);
-  scene.fog = new THREE.FogExp2(0xd68462, 0.0021);
+  scene.fog = new THREE.FogExp2(0xd68462, 0.002);
 
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -202,7 +202,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   const textures: ProceduralTextures = createProceduralTextures(maxAnisotropy);
 
   // Sky Dome
-  const skyGeo = new THREE.SphereGeometry(760, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(760, 28, 18);
   const skyMat = new THREE.MeshBasicMaterial({
     map: textures.skyMap,
     side: THREE.BackSide,
@@ -212,22 +212,46 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   scene.add(skyDome);
 
-  // Sun Disc
-  const sunGeo = new THREE.CircleGeometry(46, 24);
-  const sunMat = new THREE.MeshBasicMaterial({
+  // Sun Halo Corona + Luminous Sun Core
+  const sunHaloGeo = new THREE.PlaneGeometry(250, 250);
+  const sunHaloMat = new THREE.MeshBasicMaterial({
+    map: textures.sunHaloMap,
     color: 0xffd580,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const sunHalo = new THREE.Mesh(sunHaloGeo, sunHaloMat);
+  scene.add(sunHalo);
+
+  const sunGeo = new THREE.CircleGeometry(34, 24);
+  const sunMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3c4,
     fog: false,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.94,
   });
   const sunDisc = new THREE.Mesh(sunGeo, sunMat);
   scene.add(sunDisc);
 
+  // Vast Biome-Matched Terrain Floor Beneath Elevated Skyway
+  const terrainFloorGeo = new THREE.PlaneGeometry(1800, 1800);
+  terrainFloorGeo.rotateX(-Math.PI / 2);
+  const terrainFloorMat = new THREE.MeshStandardMaterial({
+    color: 0xa87a49,
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const terrainFloorMesh = new THREE.Mesh(terrainFloorGeo, terrainFloorMat);
+  terrainFloorMesh.position.set(0, -36, 0);
+  scene.add(terrainFloorMesh);
+
   // 3-Point Warm/Cool Outdoor Twilight Lighting
-  const hemiLight = new THREE.HemisphereLight(0x7ca7e8, 0x3b2a3e, 0.9);
+  const hemiLight = new THREE.HemisphereLight(0x8bb8ff, 0x3f2d42, 1.0);
   scene.add(hemiLight);
 
-  const sunKeyLight = new THREE.DirectionalLight(0xffb478, 1.75);
+  const sunKeyLight = new THREE.DirectionalLight(0xffbd80, 1.88);
   sunKeyLight.position.set(45, 75, -120);
   sunKeyLight.castShadow = !isSoftwareGl;
   sunKeyLight.shadow.mapSize.width = 1024;
@@ -244,7 +268,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   scene.add(sunKeyLight);
   scene.add(sunKeyLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x52c7ff, 0.85);
+  const rimLight = new THREE.DirectionalLight(0x60d2ff, 0.95);
   rimLight.position.set(-40, 28, 40);
   scene.add(rimLight);
 
@@ -389,9 +413,10 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     map: textures.chevronMap,
     emissive: 0xffb703,
     emissiveMap: textures.chevronMap,
-    emissiveIntensity: 0.95,
-    roughness: 0.42,
-    metalness: 0.55,
+    emissiveIntensity: 1.05,
+    roughness: 0.3,
+    metalness: 0.65,
+    envMapIntensity: 1.25,
     side: THREE.DoubleSide,
   });
   const leftRailGeo = buildRibbonGeometry(
@@ -477,21 +502,26 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   lampHeads.computeBoundingSphere();
   scene.add(lampPoles, lampHeads);
 
-  // Flanking Metropolitan Glass Skyscrapers
+  // Flanking Metropolitan Glass Skyscrapers + Glowing Rooftop Crowns
   const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
   const bldgMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: textures.buildingMap,
     emissive: 0xffffff,
     emissiveMap: textures.buildingEmissive,
-    emissiveIntensity: 0.72,
-    roughness: 0.32,
-    metalness: 0.68,
+    emissiveIntensity: 0.85,
+    roughness: 0.24,
+    metalness: 0.76,
+    envMapIntensity: 1.25,
   });
+  const bldgCrownGeo = new THREE.BoxGeometry(1, 1.5, 1);
+  const bldgCrownMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
   const bldgCount = 360;
   const buildings = new THREE.InstancedMesh(bldgGeo, bldgMat, bldgCount);
+  const bldgCrowns = new THREE.InstancedMesh(bldgCrownGeo, bldgCrownMat, bldgCount);
   const bldgPalette = [0x9ec5ff, 0xbfd7ff, 0xffd0b0, 0xa8e0ff, 0xd4c2ff];
+  const crownPalette = [0x38bdf8, 0xfbbf24, 0x22d3ee, 0xf43f5e];
   const trackPoints: TrackSample[] = [];
   for (let s = TRACK_RUNOFF_START; s <= TRACK_RUNOFF_END; s += 40) {
     const pt: TrackSample = { ..._sample };
@@ -534,11 +564,21 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     buildings.setMatrixAt(i, _mat4);
     _color.setHex(bldgPalette[i % bldgPalette.length]);
     buildings.setColorAt(i, _color);
+
+    _pos.set(bx, by + h * 0.5 + 0.75, bz);
+    _scale.set(w * 0.94, 1, dDepth * 0.94);
+    _mat4.compose(_pos, _quat, _scale);
+    bldgCrowns.setMatrixAt(i, _mat4);
+    _color.setHex(crownPalette[i % crownPalette.length]);
+    bldgCrowns.setColorAt(i, _color);
   }
   buildings.instanceMatrix.needsUpdate = true;
   if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
   buildings.computeBoundingSphere();
-  scene.add(buildings);
+  bldgCrowns.instanceMatrix.needsUpdate = true;
+  if (bldgCrowns.instanceColor) bldgCrowns.instanceColor.needsUpdate = true;
+  bldgCrowns.computeBoundingSphere();
+  scene.add(buildings, bldgCrowns);
 
   // Rolling 3D Sand Dunes flanking "dirt_dune" and "laterite" zones
   const duneGeo = new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
@@ -698,9 +738,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     if (s > TRACK_RUNOFF_END - 120) break;
     sampleTrackAt(s, _sample);
     const side = i % 2 === 0 ? 1 : -1;
-    const fx = _sample.x + _sample.rx * side * (ROAD_HALF_WIDTH + 1.35);
+    const fx = _sample.x + _sample.rx * side * (ROAD_HALF_WIDTH + 2.35);
     const fy = _sample.y;
-    const fz = _sample.z + _sample.rz * side * (ROAD_HALF_WIDTH + 1.35);
+    const fz = _sample.z + _sample.rz * side * (ROAD_HALF_WIDTH + 2.35);
 
     _pos.set(fx, fy + 2.3, fz);
     _euler.set(0, -_sample.heading, 0);
@@ -863,40 +903,219 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   nitroPadInstanced.frustumCulled = false;
   scene.add(nitroPadInstanced);
 
-  const bombCrateGeo = new THREE.OctahedronGeometry(0.58, 0);
-  const bombCrateMat = new THREE.MeshStandardMaterial({
-    color: 0xf97316,
-    emissive: 0xea580c,
-    emissiveIntensity: 0.95,
-    metalness: 0.65,
-    roughness: 0.25,
+  // --- Roadside Cheering & Jumping 3D Spectators with Flags & User Name Placards ---
+  const SPECTATOR_POOL_COUNT = 16;
+  const spectatorStandGeo = new THREE.BoxGeometry(1.95, 0.22, 1.05);
+  const spectatorStandMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.72,
+    metalness: 0.35,
   });
-  const bombCrateInstanced = new THREE.InstancedMesh(bombCrateGeo, bombCrateMat, ITEM_POOL_MAX);
-  bombCrateInstanced.frustumCulled = false;
-  scene.add(bombCrateInstanced);
+  const specLegGeo = new THREE.CylinderGeometry(0.095, 0.085, 0.62, 8);
+  const specTorsoGeo = new THREE.BoxGeometry(0.52, 0.66, 0.3);
+  const specHeadGeo = new THREE.SphereGeometry(0.21, 10, 8);
+  const specCapGeo = new THREE.CylinderGeometry(0.21, 0.22, 0.1, 10);
+  const specArmGeo = new THREE.CylinderGeometry(0.068, 0.058, 0.54, 8);
+  const specFlagPoleGeo = new THREE.CylinderGeometry(0.03, 0.036, 1.55, 6);
+  const specFlagClothGeo = new THREE.PlaneGeometry(1.06, 0.68);
+  const specPlacardPostGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.85, 6);
+  const specPlacardGeo = new THREE.PlaneGeometry(2.75, 0.82);
 
-  // Thrown Bomb Projectiles (12 pooled spheres: orange for player, crimson for rivals)
-  const bombProjGeo = new THREE.SphereGeometry(0.45, 12, 10);
-  const bombProjMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    emissive: 0xff5500,
-    emissiveIntensity: 1.6,
-    metalness: 0.7,
-    roughness: 0.2,
-  });
-  const rivalBombProjMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    emissive: 0xef4444,
-    emissiveIntensity: 1.9,
-    metalness: 0.6,
-    roughness: 0.2,
-  });
-  const bombMeshes: THREE.Mesh[] = Array.from({ length: 12 }, () => {
-    const m = new THREE.Mesh(bombProjGeo, bombProjMat);
-    m.visible = false;
-    scene.add(m);
-    return m;
-  });
+  const specPantsMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
+  const specSkinMats = [
+    new THREE.MeshStandardMaterial({ color: 0x5c3824, roughness: 0.7 }),
+    new THREE.MeshStandardMaterial({ color: 0x7a4b30, roughness: 0.7 }),
+    new THREE.MeshStandardMaterial({ color: 0xc98c66, roughness: 0.68 }),
+  ];
+  const specJerseyMats = [
+    new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.55 }),
+  ];
+
+  const racerFlagMatCache = new Map<string, { tex: THREE.CanvasTexture; mat: THREE.MeshBasicMaterial }>();
+  function getSpectatorFlagMaterial(flagId: string): THREE.MeshBasicMaterial {
+    const key = flagId || 'sn';
+    const existing = racerFlagMatCache.get(key);
+    if (existing) return existing.mat;
+    const fc = document.createElement('canvas');
+    fc.width = 192;
+    fc.height = 128;
+    const fctx = fc.getContext('2d')!;
+    drawFlagArtwork(fctx, key, fc.width, fc.height);
+    const tex = new THREE.CanvasTexture(fc);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+    racerFlagMatCache.set(key, { tex, mat });
+    return mat;
+  }
+
+  const racerPlacardCache = new Map<
+    string,
+    { sig: string; tex: THREE.CanvasTexture; mat: THREE.MeshBasicMaterial }
+  >();
+  function getRacerPlacardMaterial(racer: RacerState): THREE.MeshBasicMaterial {
+    const sig = `${racer.name}|${racer.flagId}|${racer.colorHex}`;
+    const cached = racerPlacardCache.get(racer.id);
+    if (cached && cached.sig === sig) {
+      return cached.mat;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 384;
+    canvas.height = 112;
+    const ctx = canvas.getContext('2d')!;
+
+    const accentColor = '#' + new THREE.Color(racer.colorHex).lerp(new THREE.Color(0xffffff), 0.35).getHexString();
+    ctx.fillStyle = '#081124';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 7;
+    ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(0, 0, 14, canvas.height);
+
+    // Draw racer country flag on left side of placard
+    ctx.save();
+    ctx.translate(28, 22);
+    drawFlagArtwork(ctx, racer.flagId, 96, 68);
+    ctx.restore();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(28, 22, 96, 68);
+
+    // Draw user/racer name
+    const cleanName = (racer.name || 'PILOTE').toUpperCase().slice(0, 15);
+    ctx.fillStyle = '#facc15';
+    ctx.font = '800 18px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(racer.isPlayer ? '★ PILOTE' : 'SUPPORTERS', 142, 32);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 900 32px sans-serif';
+    ctx.fillText(cleanName, 142, 72, 224);
+
+    if (cached) {
+      cached.tex.dispose();
+      cached.mat.dispose();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAnisotropy;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+    racerPlacardCache.set(racer.id, { sig, tex, mat });
+    return mat;
+  }
+
+  interface SpectatorFanRig {
+    bodyGroup: THREE.Group;
+    leftArmPivot: THREE.Group;
+    rightArmPivot: THREE.Group;
+    flagPivot?: THREE.Group;
+    flagMesh?: THREE.Mesh;
+    phase: number;
+    jumpSpeed: number;
+  }
+
+  interface SpectatorClusterRig {
+    root: THREE.Group;
+    fans: SpectatorFanRig[];
+    placardMesh: THREE.Mesh;
+  }
+
+  function buildFanFigure(
+    jerseyIdx: number,
+    skinIdx: number,
+    withFlag: boolean,
+    phase: number
+  ): SpectatorFanRig {
+    const bodyGroup = new THREE.Group();
+    const legL = new THREE.Mesh(specLegGeo, specPantsMat);
+    legL.position.set(-0.13, 0.31, 0);
+    const legR = new THREE.Mesh(specLegGeo, specPantsMat);
+    legR.position.set(0.13, 0.31, 0);
+
+    const torso = new THREE.Mesh(specTorsoGeo, specJerseyMats[jerseyIdx % specJerseyMats.length]);
+    torso.position.set(0, 0.94, 0);
+
+    const head = new THREE.Mesh(specHeadGeo, specSkinMats[skinIdx % specSkinMats.length]);
+    head.position.set(0, 1.48, 0);
+    const cap = new THREE.Mesh(specCapGeo, specJerseyMats[(jerseyIdx + 2) % specJerseyMats.length]);
+    cap.position.set(0, 1.65, 0);
+
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-0.33, 1.2, 0);
+    const armL = new THREE.Mesh(specArmGeo, specJerseyMats[jerseyIdx % specJerseyMats.length]);
+    armL.position.set(0, 0.22, 0);
+    leftArmPivot.add(armL);
+
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.33, 1.2, 0);
+    const armR = new THREE.Mesh(specArmGeo, specJerseyMats[jerseyIdx % specJerseyMats.length]);
+    armR.position.set(0, 0.22, 0);
+    rightArmPivot.add(armR);
+
+    let flagPivot: THREE.Group | undefined;
+    let flagMesh: THREE.Mesh | undefined;
+    if (withFlag) {
+      flagPivot = new THREE.Group();
+      flagPivot.position.set(0, 0.4, 0.04);
+      const pole = new THREE.Mesh(specFlagPoleGeo, poleMat);
+      pole.position.set(0, 0.75, 0);
+      flagMesh = new THREE.Mesh(specFlagClothGeo, getSpectatorFlagMaterial('sn'));
+      flagMesh.position.set(-0.53, 1.18, 0);
+      flagPivot.add(pole, flagMesh);
+      leftArmPivot.add(flagPivot);
+    }
+
+    bodyGroup.add(legL, legR, torso, head, cap, leftArmPivot, rightArmPivot);
+    return {
+      bodyGroup,
+      leftArmPivot,
+      rightArmPivot,
+      flagPivot,
+      flagMesh,
+      phase,
+      jumpSpeed: 5.4 + (jerseyIdx % 3) * 0.75,
+    };
+  }
+
+  const spectatorClusters: SpectatorClusterRig[] = Array.from(
+    { length: SPECTATOR_POOL_COUNT },
+    (_, idx) => {
+      const root = new THREE.Group();
+      const stand = new THREE.Mesh(spectatorStandGeo, spectatorStandMat);
+      stand.position.set(0, 0.11, 0);
+      root.add(stand);
+
+      const fanA = buildFanFigure(idx, idx, true, idx * 0.9);
+      fanA.bodyGroup.position.set(-0.5, 0.22, 0.12);
+      const fanB = buildFanFigure(idx + 2, idx + 1, false, idx * 0.9 + 1.4);
+      fanB.bodyGroup.position.set(0.5, 0.22, -0.04);
+      root.add(fanA.bodyGroup, fanB.bodyGroup);
+
+      const placardPost = new THREE.Mesh(specPlacardPostGeo, poleMat);
+      placardPost.position.set(0, 1.425, -0.38);
+      const placardMesh = new THREE.Mesh(specPlacardGeo, getSpectatorFlagMaterial('sn'));
+      placardMesh.position.set(0, 2.98, -0.38);
+      root.add(placardPost, placardMesh);
+
+      scene.add(root);
+      return {
+        root,
+        fans: [fanA, fanB],
+        placardMesh,
+      };
+    }
+  );
 
   // --- Composite 8-Car Roster ---
   const initialCarSpecs = [
@@ -991,6 +1210,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   }
 
   let activeTerrainIdx = -1;
+  const terrainFloorColors = [0xa87a49, 0x7f4c34, 0x164e52, 0xba8844, 0x0d3b5c];
 
   function syncFromState(state: RaceWorldState, dt: number, elapsedSec: number) {
     const player = state.racers[state.playerIndex];
@@ -1002,7 +1222,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.setHex(terrain.fogHex);
       }
-      sunMat.color.setHex(terrain.sunHex);
+      sunHaloMat.color.setHex(terrain.sunHex);
+      sunMat.color.setHex(terrain.sunHex).lerp(new THREE.Color(0xffffff), 0.45);
+      terrainFloorMat.color.setHex(
+        terrainFloorColors[terrain.index % terrainFloorColors.length]
+      );
     }
 
     // 1. Place racers (hide rival cars during Garage 360° showroom)
@@ -1033,11 +1257,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       rig.chassisGroup.rotation.y = garageShowcaseEnabled && r.isPlayer ? 0 : -r.steerAngle * 0.22;
       rig.chassisGroup.rotation.x = isFlying ? 0.08 + Math.sin(elapsedSec * 4) * 0.03 : 0;
 
-      if (r.explodedTimer > 0) {
-        const pulse = 0.55 + Math.sin(elapsedSec * 18) * 0.35;
-        rig.bodyMaterial.emissive.setHex(0xff3300);
-        rig.bodyMaterial.emissiveIntensity = pulse;
-      } else if (r.hitFlashTimer > 0) {
+      if (r.hitFlashTimer > 0) {
         rig.bodyMaterial.emissive.setHex(0xffffff);
         rig.bodyMaterial.emissiveIntensity = 0.65;
       } else if (r.stunTimer > 0) {
@@ -1088,8 +1308,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       hideAllInstances(shieldInstanced, ITEM_POOL_MAX);
       hideAllInstances(coinInstanced, ITEM_POOL_MAX * 2);
       hideAllInstances(nitroPadInstanced, ITEM_POOL_MAX);
-      hideAllInstances(bombCrateInstanced, ITEM_POOL_MAX);
-      for (const m of bombMeshes) m.visible = false;
     } else {
       let barIdx = 0;
       let rockIdx = 0;
@@ -1100,7 +1318,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       let shieldIdx = 0;
       let coinIdx = 0;
       let nitroIdx = 0;
-      let bombIdx = 0;
 
       for (let i = 0; i < state.trackItems.length; i++) {
         const item = state.trackItems[i];
@@ -1178,13 +1395,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
           _scale.set(1, 1, 1);
           _mat4.compose(_pos, _quat, _scale);
           nitroPadInstanced.setMatrixAt(nitroIdx++, _mat4);
-        } else if (item.kind === 'bomb_crate' && bombIdx < ITEM_POOL_MAX) {
-          _pos.set(ix, iy + 0.68 + Math.cos(elapsedSec * 3.5 + item.id) * 0.08, iz);
-          _euler.set(elapsedSec * 2.2, elapsedSec * 2.8, 0);
-          _quat.setFromEuler(_euler);
-          _scale.set(1, 1, 1);
-          _mat4.compose(_pos, _quat, _scale);
-          bombCrateInstanced.setMatrixAt(bombIdx++, _mat4);
         }
       }
 
@@ -1201,7 +1411,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       for (let i = shieldIdx; i < ITEM_POOL_MAX; i++) shieldInstanced.setMatrixAt(i, _mat4);
       for (let i = coinIdx; i < ITEM_POOL_MAX * 2; i++) coinInstanced.setMatrixAt(i, _mat4);
       for (let i = nitroIdx; i < ITEM_POOL_MAX; i++) nitroPadInstanced.setMatrixAt(i, _mat4);
-      for (let i = bombIdx; i < ITEM_POOL_MAX; i++) bombCrateInstanced.setMatrixAt(i, _mat4);
 
       obstacleBarrierInst.instanceMatrix.needsUpdate = true;
       obstacleRockInst.instanceMatrix.needsUpdate = true;
@@ -1212,25 +1421,60 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       shieldInstanced.instanceMatrix.needsUpdate = true;
       coinInstanced.instanceMatrix.needsUpdate = true;
       nitroPadInstanced.instanceMatrix.needsUpdate = true;
-      bombCrateInstanced.instanceMatrix.needsUpdate = true;
+    }
 
-      // Active Bomb Projectiles (Player & Rivals)
-      for (let i = 0; i < bombMeshes.length; i++) {
-        const b = state.bombs[i];
-        const m = bombMeshes[i];
-        if (!b || !b.active) {
-          m.visible = false;
-          continue;
+    // 2B. Roadside Jumping & Cheering Spectators holding Country Flags & User Name Placards
+    const showSpectators = !garageShowcaseEnabled && state.racers.length > 0;
+    const baseSpecSlot = Math.max(0, Math.floor((player.s - 18) / 22));
+    for (let i = 0; i < spectatorClusters.length; i++) {
+      const cluster = spectatorClusters[i];
+      if (!showSpectators) {
+        cluster.root.visible = false;
+        continue;
+      }
+      const slotIdx = baseSpecSlot + i;
+      const specS = 20 + slotIdx * 22;
+      if (specS > TRACK_RUNOFF_END - 30) {
+        cluster.root.visible = false;
+        continue;
+      }
+      cluster.root.visible = true;
+      const side = slotIdx % 2 === 0 ? 1 : -1;
+      const lateral = ROAD_HALF_WIDTH + 1.68;
+      sampleTrackAt(specS, _sample);
+
+      cluster.root.position.set(
+        _sample.x + _sample.rx * side * lateral,
+        _sample.y + _sample.ry * side * lateral,
+        _sample.z + _sample.rz * side * lateral
+      );
+      _vecRight.set(_sample.rx, _sample.ry, _sample.rz);
+      _vecUp.set(_sample.ux, _sample.uy, _sample.uz);
+      _vecFwd.set(-_sample.tx, -_sample.ty, -_sample.tz);
+      _basisMat.makeBasis(_vecRight, _vecUp, _vecFwd);
+      _quat.setFromRotationMatrix(_basisMat);
+      cluster.root.quaternion.copy(_quat);
+      cluster.root.rotateY(side > 0 ? -0.44 : 0.44);
+
+      const racerIdx =
+        state.mode === 'solo' && slotIdx % 2 === 0
+          ? state.playerIndex
+          : slotIdx % state.racers.length;
+      const supporterTarget = state.racers[racerIdx] ?? player;
+      cluster.placardMesh.material = getRacerPlacardMaterial(supporterTarget);
+
+      for (let f = 0; f < cluster.fans.length; f++) {
+        const fan = cluster.fans[f];
+        const jumpHeight = Math.abs(Math.sin(elapsedSec * fan.jumpSpeed + fan.phase)) * 0.46;
+        fan.bodyGroup.position.y = 0.22 + jumpHeight;
+        fan.bodyGroup.rotation.z = Math.sin(elapsedSec * fan.jumpSpeed * 0.5 + fan.phase) * 0.08;
+        fan.leftArmPivot.rotation.z = 0.45 + Math.sin(elapsedSec * 9.5 + fan.phase) * 0.55;
+        fan.rightArmPivot.rotation.z = -0.45 - Math.cos(elapsedSec * 9.2 + fan.phase) * 0.55;
+        if (fan.flagMesh && fan.flagPivot) {
+          fan.flagMesh.material = getSpectatorFlagMaterial(supporterTarget.flagId);
+          fan.flagPivot.rotation.z = Math.sin(elapsedSec * 7.8 + fan.phase) * 0.24;
+          fan.flagMesh.rotation.y = Math.sin(elapsedSec * 11 + fan.phase) * 0.22;
         }
-        m.material = b.ownerIsPlayer ? bombProjMat : rivalBombProjMat;
-        m.visible = true;
-        sampleTrackAt(b.s, _sample);
-        m.position.set(
-          _sample.x + _sample.rx * b.laneX,
-          _sample.y + _sample.ry * b.laneX + 0.55,
-          _sample.z + _sample.rz * b.laneX
-        );
-        m.rotation.x += dt * 14;
       }
     }
 
@@ -1251,14 +1495,10 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         spawnSparkBurst(ex, ey + 0.5, ez, 16, 0x34d399);
       } else if (ev.type === 'coin') {
         spawnSparkBurst(ex, ey + 0.5, ez, 10, 0xfacc15);
-      } else if (ev.type === 'bomb_pickup') {
-        spawnSparkBurst(ex, ey + 0.4, ez, 10, 0xf97316);
       } else if (ev.type === 'flight_start') {
         spawnSparkBurst(ex, ey + 0.8, ez, 20, 0x38bdf8);
       } else if (ev.type === 'respawn') {
         spawnSparkBurst(ex, ey + 0.5, ez, 14, 0x38bdf8);
-      } else if (ev.type === 'explosion') {
-        spawnSparkBurst(ex, ey + 0.5, ez, 28, 0xff4500);
       }
     }
 
@@ -1375,12 +1615,15 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     }
 
     skyDome.position.copy(camera.position);
-    sunDisc.position.set(
-      camera.position.x + _camSample.tx * 580 + _camSample.rx * 25,
-      camera.position.y + 42,
-      camera.position.z + _camSample.tz * 580 + _camSample.rz * 25
-    );
+    terrainFloorMesh.position.set(camera.position.x, -36, camera.position.z);
+
+    const sunX = camera.position.x + _camSample.tx * 580 + _camSample.rx * 25;
+    const sunY = camera.position.y + 42;
+    const sunZ = camera.position.z + _camSample.tz * 580 + _camSample.rz * 25;
+    sunDisc.position.set(sunX, sunY, sunZ);
     sunDisc.lookAt(camera.position);
+    sunHalo.position.set(sunX + _camSample.tx * 4, sunY, sunZ + _camSample.tz * 4);
+    sunHalo.lookAt(camera.position);
 
     sunKeyLight.position.set(_camSample.x + 35, _camSample.y + 62, _camSample.z - 80);
     sunKeyLight.target.position.set(_camSample.x, _camSample.y, _camSample.z - 15);
@@ -1430,9 +1673,12 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     poleGeo.dispose();
     lampHeadGeo.dispose();
     bldgGeo.dispose();
+    bldgCrownGeo.dispose();
     duneGeo.dispose();
     skyGeo.dispose();
+    sunHaloGeo.dispose();
     sunGeo.dispose();
+    terrainFloorGeo.dispose();
     gantryPillarGeo.dispose();
     bannerGeo.dispose();
     sideBoardPostGeo.dispose();
@@ -1451,8 +1697,16 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     shieldGeo.dispose();
     coinGeo.dispose();
     nitroPadGeo.dispose();
-    bombCrateGeo.dispose();
-    bombProjGeo.dispose();
+    spectatorStandGeo.dispose();
+    specLegGeo.dispose();
+    specTorsoGeo.dispose();
+    specHeadGeo.dispose();
+    specCapGeo.dispose();
+    specArmGeo.dispose();
+    specFlagPoleGeo.dispose();
+    specFlagClothGeo.dispose();
+    specPlacardPostGeo.dispose();
+    specPlacardGeo.dispose();
 
     roadMatAsphalt.dispose();
     roadMatDirt.dispose();
@@ -1464,9 +1718,12 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     poleMat.dispose();
     lampHeadMat.dispose();
     bldgMat.dispose();
+    bldgCrownMat.dispose();
     duneMat.dispose();
     skyMat.dispose();
+    sunHaloMat.dispose();
     sunMat.dispose();
+    terrainFloorMat.dispose();
     gantryMat.dispose();
     bannerMat.dispose();
     sideBoardFrameMat.dispose();
@@ -1482,9 +1739,18 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     shieldMat.dispose();
     coinMat.dispose();
     nitroPadMat.dispose();
-    bombCrateMat.dispose();
-    bombProjMat.dispose();
-    rivalBombProjMat.dispose();
+    spectatorStandMat.dispose();
+    specPantsMat.dispose();
+    specSkinMats.forEach((m) => m.dispose());
+    specJerseyMats.forEach((m) => m.dispose());
+    racerFlagMatCache.forEach(({ tex, mat }) => {
+      tex.dispose();
+      mat.dispose();
+    });
+    racerPlacardCache.forEach(({ tex, mat }) => {
+      tex.dispose();
+      mat.dispose();
+    });
 
     for (const rig of carRigs) {
       rig.dispose();

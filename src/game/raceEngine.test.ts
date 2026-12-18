@@ -226,14 +226,17 @@ test('obstacles stay fixed and intact after impact, shield absorbs impact, and s
   assert.ok(player.speedMps < speedBeforeCrash * 0.85, 'unshielded obstacle collision slows player');
 });
 
-test('launching a bomb hits a rival ahead and stuns them', () => {
+test('bomb crates and bomb projectiles are completely removed from simulation', () => {
   const state = createInitialRaceState(null, { mode: 'solo', seed: 7 });
   state.phase = 'playing';
-  const player = state.racers[0];
-  const rival = state.racers[1];
-  rival.s = player.s + 14;
-  rival.laneX = player.laneX;
-  const startBombs = state.bombsAmmo;
+
+  assert.equal(
+    state.trackItems.some((it) => it.kind === 'bomb_crate'),
+    false,
+    'no bomb crates generated on track'
+  );
+  assert.equal(state.bombsAmmo, 0);
+  assert.equal(state.maxBombs, 0);
 
   stepRaceSimulation(state, 0.03, {
     steerAxis: 0,
@@ -241,19 +244,10 @@ test('launching a bomb hits a rival ahead and stuns them', () => {
     boostHeld: false,
     brakeHeld: false,
     fireBombJustPressed: true,
+    fireDoubleBombJustPressed: true,
   });
-  assert.equal(state.bombsAmmo, startBombs - 1);
-
-  for (let i = 0; i < 20; i++) {
-    stepRaceSimulation(state, 0.03, {
-      steerAxis: 0,
-      sliderTargetNormalized: null,
-      boostHeld: false,
-      brakeHeld: false,
-    });
-  }
-  assert.ok(state.bombsHit >= 1, 'bomb should strike the rival ahead');
-  assert.ok(rival.stunTimer > 0, 'struck rival should enter stun recovery');
+  assert.equal(state.bombs.length, 0, 'no bomb projectiles spawned');
+  assert.equal(state.bombsHit, 0);
 });
 
 test('garage buy/sell, infinite level difficulty progression, and text sanitization work cleanly', () => {
@@ -365,7 +359,7 @@ test('Africa terrain map assigns 20 levels per country and gates each new terrai
   assert.equal(total, 6);
 });
 
-test('rivals deploy bombs, turbo boosts, and shields during solo races', () => {
+test('rivals deploy turbo boosts and shields without bombs during solo races', () => {
   const state = createInitialRaceState(null, { mode: 'solo', level: 8, seed: 101 });
   state.phase = 'playing';
   state.trackItems = [];
@@ -373,13 +367,10 @@ test('rivals deploy bombs, turbo boosts, and shields during solo races', () => {
   const player = state.racers[0];
   const rival = state.racers[1];
 
-  // Put rival directly behind player ready to launch a bomb forward
   rival.s = player.s - 18;
   rival.laneX = player.laneX;
   rival.rivalAbilityTimer = 0.01;
-  rival.rivalBombsAmmo = 3;
 
-  let sawRivalBomb = false;
   let sawRivalShieldOrBoost = false;
 
   for (let i = 0; i < 360; i++) {
@@ -389,38 +380,27 @@ test('rivals deploy bombs, turbo boosts, and shields during solo races', () => {
       boostHeld: false,
       brakeHeld: false,
     });
-    if (state.bombs.some((b) => b.active && !b.ownerIsPlayer)) {
-      sawRivalBomb = true;
-    }
     if (state.racers.some((r) => !r.isPlayer && (r.shieldTimer > 0 || r.speedBoostTimer > 0))) {
       sawRivalShieldOrBoost = true;
     }
   }
 
-  assert.equal(sawRivalBomb, true, 'rivals should fire bombs onto the track');
+  assert.equal(state.bombs.length, 0, 'rivals never deploy bombs');
   assert.equal(sawRivalShieldOrBoost, true, 'rivals should activate turbo or shields');
 
-  // Verify player shield blocks an incoming rival bomb
+  // Verify player shield blocks an obstacle impact
   player.shieldTimer = 4;
-  player.stunTimer = 0;
   const speedBeforeBlock = player.speedMps;
-  state.bombs[0] = {
-    id: 99,
-    active: true,
-    ownerIsPlayer: false,
-    s: player.s + 0.4,
-    laneX: player.laneX,
-    speedMps: player.speedMps,
-    life: 2,
-  };
+  state.trackItems = [
+    { id: 99, kind: 'obstacle', obstacleVariant: 'barrier', s: player.s + 0.4, laneX: player.laneX, collected: false },
+  ];
   stepRaceSimulation(state, 0.02, {
     steerAxis: 0,
     sliderTargetNormalized: null,
     boostHeld: false,
     brakeHeld: false,
   });
-  assert.equal(player.shieldTimer, 0, 'player shield absorbs rival bomb');
-  assert.equal(player.stunTimer, 0, 'shielded player avoids bomb stun');
+  assert.equal(player.shieldTimer, 0, 'player shield absorbs obstacle collision');
   assert.ok(player.speedMps >= speedBeforeBlock * 0.9, 'shielded player keeps velocity');
 });
 
@@ -648,7 +628,7 @@ test('5 animated drivers match exact EXP/prices, boost EXP, and online mode equa
   assert.deepEqual(onlineStatsMaxed, onlineStatsStock, 'online mode equalizes all cars');
 });
 
-test('track includes dirt dunes, 4 road zones, 4 obstacle variants, max-1 volant flight, and double-bomb 4s explosion', async () => {
+test('track includes dirt dunes, 4 road zones, 4 obstacle variants, and max-1 volant flight', async () => {
   const { getRoadZoneAt } = await import('./trackMath');
 
   assert.equal(getRoadZoneAt(200), 'asphalt');
@@ -688,47 +668,6 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, max-1 volant
   assert.ok(player.flightTimer > 4, 'volant triggers multi-second flight');
   assert.ok(player.altitudeY > 2.5, 'car lifts into the air to fly over obstacles');
   assert.equal(player.hitFlashTimer, 0, 'flying car clears ground obstacles without crashing');
-
-  // Test Double Bomb fires with 2 ammo and explodes rival for 4s then restarts
-  player.flightTimer = 0;
-  player.altitudeY = 0;
-  state.bombsAmmo = 3;
-  const rival = state.racers[1];
-  rival.s = player.s + 12;
-  rival.laneX = player.laneX;
-  rival.shieldTimer = 0;
-  state.trackItems = [];
-
-  stepRaceSimulation(state, 0.03, {
-    steerAxis: 0,
-    sliderTargetNormalized: null,
-    boostHeld: false,
-    brakeHeld: false,
-    fireDoubleBombJustPressed: true,
-  });
-  assert.equal(state.bombsAmmo, 1, 'double bomb consumes 2 bombs');
-
-  for (let i = 0; i < 20; i++) {
-    stepRaceSimulation(state, 0.03, {
-      steerAxis: 0,
-      sliderTargetNormalized: null,
-      boostHeld: false,
-      brakeHeld: false,
-    });
-  }
-  assert.ok(rival.explodedTimer > 2.5, 'double bomb triggers 4s explosion state on rival');
-
-  // Step 4.2s forward -> rival explodes down to 0 and auto-restarts moving forward
-  for (let i = 0; i < 85; i++) {
-    stepRaceSimulation(state, 0.05, {
-      steerAxis: 0,
-      sliderTargetNormalized: null,
-      boostHeld: false,
-      brakeHeld: false,
-    });
-  }
-  assert.equal(rival.explodedTimer, 0, 'rival finishes 4s explosion countdown and restarts');
-  assert.ok(rival.speedMps > 20, 'restarted car accelerates back into the race');
 });
 
 

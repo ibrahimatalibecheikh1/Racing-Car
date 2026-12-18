@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MPS_TO_KMH,
-  applyRemoteBombStruck,
   createInitialRaceState,
   finalizeOnlineRaceState,
   formatRaceTime,
-  spawnRemoteOnlineBomb,
   stepRaceSimulation,
   stepTitleCruise,
   syncOnlineRemoteRacers,
@@ -89,8 +87,6 @@ export default function App() {
   const keysHeldRef = useRef<Set<string>>(new Set());
   const sliderTargetRef = useRef<number | null>(null);
   const touchBoostRef = useRef<boolean>(false);
-  const bombJustPressedRef = useRef<boolean>(false);
-  const doubleBombJustPressedRef = useRef<boolean>(false);
 
   const hudRefs = useRef<HudDomRefs>({
     positionText: null,
@@ -98,7 +94,6 @@ export default function App() {
     timerText: null,
     speedText: null,
     coinsText: null,
-    bombsText: null,
     zoneLabelText: null,
     nitroBarFill: null,
     progressDot: null,
@@ -106,8 +101,6 @@ export default function App() {
     shieldBanner: null,
     speedBanner: null,
     flightBanner: null,
-    explosionOverlay: null,
-    explosionTimerText: null,
     countdownOverlay: null,
     countdownText: null,
     sliderThumb: null,
@@ -218,8 +211,6 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      bombJustPressedRef.current = false;
-      doubleBombJustPressedRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: modeToRun,
@@ -265,8 +256,6 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      bombJustPressedRef.current = false;
-      doubleBombJustPressedRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: 'online',
@@ -313,8 +302,6 @@ export default function App() {
     keysHeldRef.current.clear();
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
-    bombJustPressedRef.current = false;
-    doubleBombJustPressedRef.current = false;
 
     if (inOnlineRace) {
       gameStateRef.current.phase = 'paused';
@@ -378,28 +365,6 @@ export default function App() {
             msg.remainingMs,
             msg.countdownRemainingMs
           );
-        } else if (msg.type === 'race:bomb_spawned') {
-          spawnRemoteOnlineBomb(
-            gameStateRef.current,
-            msg.fromPlayerId,
-            msg.s,
-            msg.laneX,
-            msg.speedMps,
-            msg.isDouble
-          );
-          soundRef.current?.playBombLaunch();
-        } else if (msg.type === 'race:bomb_struck') {
-          const hitLocal = applyRemoteBombStruck(
-            gameStateRef.current,
-            msg.fromPlayerId,
-            msg.targetPlayerId,
-            msg.isDouble
-          );
-          if (hitLocal) {
-            soundRef.current?.playExplosion();
-          } else if (msg.targetPlayerId === onlineClientRef.current?.clientId) {
-            soundRef.current?.playShieldBlock();
-          }
         } else if (msg.type === 'room:race_finished') {
           setOnlineRoom(msg.room);
           if (gameStateRef.current.mode === 'online' && gameStateRef.current.phase !== 'gameover') {
@@ -435,8 +400,6 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      bombJustPressedRef.current = false;
-      doubleBombJustPressedRef.current = false;
       gameStateRef.current.phase = 'paused';
       syncBodyState('paused');
     } else if (current === 'paused') {
@@ -450,8 +413,6 @@ export default function App() {
     keysHeldRef.current.clear();
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
-    bombJustPressedRef.current = false;
-    doubleBombJustPressedRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
     if (onlineClientRef.current && onlineRoom) {
@@ -476,28 +437,6 @@ export default function App() {
     setFinishSnapshot(null);
     syncBodyState('title');
   }, [onlineRoom, syncBodyState]);
-
-  const openMapHub = useCallback(() => {
-    keysHeldRef.current.clear();
-    sliderTargetRef.current = null;
-    touchBoostRef.current = false;
-    bombJustPressedRef.current = false;
-    sceneRef.current?.setGarageShowcase(false, 0, 0.24);
-    setShowOnlineHub(false);
-
-    const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
-      mode: 'solo',
-      level: profileRef.current.currentLevel,
-      profile: profileRef.current,
-    });
-    fresh.phase = 'title';
-    gameStateRef.current = fresh;
-    sceneRef.current?.applyPlayerCustomization(profileRef.current);
-    activeHubTabRef.current = 'map';
-    setActiveHubTab('map');
-    setFinishSnapshot(null);
-    syncBodyState('title');
-  }, [syncBodyState]);
 
   const handleToggleMute = useCallback(() => {
     soundRef.current?.ensureStarted();
@@ -705,18 +644,6 @@ export default function App() {
         return;
       }
 
-      if ((code === 'KeyB' || code === 'KeyF') && currentPhase === 'playing') {
-        e.preventDefault();
-        bombJustPressedRef.current = true;
-        return;
-      }
-
-      if (code === 'KeyG' && currentPhase === 'playing') {
-        e.preventDefault();
-        doubleBombJustPressedRef.current = true;
-        return;
-      }
-
       if (
         code === 'ArrowLeft' ||
         code === 'ArrowRight' ||
@@ -737,8 +664,6 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      bombJustPressedRef.current = false;
-      doubleBombJustPressedRef.current = false;
     };
 
     const handleOnlineEvt = () => {
@@ -791,18 +716,12 @@ export default function App() {
           keys.has('ArrowUp') ||
           keys.has('KeyW');
         const brake = keys.has('ArrowDown') || keys.has('KeyS');
-        const fireBomb = bombJustPressedRef.current;
-        const fireDoubleBomb = doubleBombJustPressedRef.current;
-        bombJustPressedRef.current = false;
-        doubleBombJustPressedRef.current = false;
 
         stepRaceSimulation(state, dt, {
           steerAxis: right - left,
           sliderTargetNormalized: sliderTargetRef.current,
           boostHeld: boost,
           brakeHeld: brake,
-          fireBombJustPressed: fireBomb,
-          fireDoubleBombJustPressed: fireDoubleBomb,
           steerSensitivity: getSensitivityMultiplier(activeSettings.steeringSensitivity),
         });
 
@@ -811,33 +730,12 @@ export default function App() {
           else if (ev.type === 'bump') sound.playBump(ev.intensity);
           else if (ev.type === 'nitro_start') sound.playNitroStart();
           else if (ev.type === 'overtake') sound.playOvertake();
-          else if (ev.type === 'coin' || ev.type === 'bomb_pickup') sound.playCoin();
+          else if (ev.type === 'coin') sound.playCoin();
           else if (ev.type === 'nitro_pickup') sound.playPickupNitro();
           else if (ev.type === 'speed_pickup') sound.playSpeedPad();
           else if (ev.type === 'shield_pickup') sound.playShieldPickup();
           else if (ev.type === 'shield_block') sound.playShieldBlock();
           else if (ev.type === 'flight_start') sound.playFlightStart();
-          else if (ev.type === 'bomb_launch') {
-            sound.playBombLaunch();
-            if (state.mode === 'online' && onlineClientRef.current) {
-              const p = state.racers[state.playerIndex];
-              onlineClientRef.current.send({
-                type: 'race:bomb_launch',
-                s: ev.s,
-                laneX: ev.laneX,
-                speedMps: Math.max(p.speedMps + 44, 102),
-                isDouble: Boolean(ev.isDouble),
-              });
-            }
-          } else if (ev.type === 'bomb_hit_remote' && ev.targetId) {
-            if (state.mode === 'online' && onlineClientRef.current) {
-              onlineClientRef.current.send({
-                type: 'race:bomb_hit',
-                targetPlayerId: ev.targetId,
-                isDouble: Boolean(ev.isDouble),
-              });
-            }
-          } else if (ev.type === 'explosion') sound.playExplosion();
           else if (ev.type === 'countdown_tick') sound.playCountdownBeep(false);
           else if (ev.type === 'countdown_go') sound.playCountdownBeep(true);
           else if (ev.type === 'finish') {
@@ -886,9 +784,6 @@ export default function App() {
         if (hudRefs.current.coinsText) {
           hudRefs.current.coinsText.textContent = `+${state.coinsCollected}`;
         }
-        if (hudRefs.current.bombsText) {
-          hudRefs.current.bombsText.textContent = String(state.bombsAmmo);
-        }
         if (hudRefs.current.zoneLabelText) {
           hudRefs.current.zoneLabelText.textContent = getRoadZoneLabel(state.currentRoadZone);
         }
@@ -923,14 +818,6 @@ export default function App() {
             'hidden',
             player.flightTimer <= 0 && player.altitudeY <= 0.6
           );
-        }
-        if (hudRefs.current.explosionOverlay && hudRefs.current.explosionTimerText) {
-          const isExploded = player.explodedTimer > 0;
-          hudRefs.current.explosionOverlay.classList.toggle('hidden', !isExploded);
-          if (isExploded) {
-            const secs = Math.max(1, Math.min(4, Math.ceil(player.explodedTimer)));
-            hudRefs.current.explosionTimerText.textContent = `Reprise dans ${secs}s`;
-          }
         }
         if (hudRefs.current.countdownOverlay && hudRefs.current.countdownText) {
           const showCountdown = state.countdownSec > 0 || state.goBannerTimer > 0;
@@ -1157,14 +1044,6 @@ export default function App() {
               soundRef.current?.ensureStarted();
               touchBoostRef.current = active;
             }}
-            onFireBomb={() => {
-              soundRef.current?.ensureStarted();
-              bombJustPressedRef.current = true;
-            }}
-            onFireDoubleBomb={() => {
-              soundRef.current?.ensureStarted();
-              doubleBombJustPressedRef.current = true;
-            }}
           />
         )}
 
@@ -1183,7 +1062,6 @@ export default function App() {
             onReturnOnlineLobby={() => {
               onlineClientRef.current?.send({ type: 'room:reset_lobby' });
             }}
-            onOpenMap={openMapHub}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}

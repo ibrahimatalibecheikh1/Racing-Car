@@ -670,4 +670,74 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, and max-1 vo
   assert.equal(player.hitFlashTimer, 0, 'flying car clears ground obstacles without crashing');
 });
 
+test('online mode requires holding Courir (runHeld) to start and move, while solo auto-accelerates', () => {
+  const onlineState = createInitialRaceState(null, {
+    mode: 'online',
+    countdownSec: 0,
+    seed: 55,
+  });
+  onlineState.phase = 'playing';
+  onlineState.trackItems = [];
+
+  const onlinePlayer = onlineState.racers[0];
+  const startS = onlinePlayer.s;
+  assert.equal(onlinePlayer.speedMps, 0, 'online car starts stationary');
+
+  // 1. Without Courir pressed (even with boostHeld: true), car never starts or advances
+  for (let i = 0; i < 45; i++) {
+    stepRaceSimulation(onlineState, 1 / 60, {
+      steerAxis: 1,
+      sliderTargetNormalized: null,
+      runHeld: false,
+      boostHeld: true,
+      brakeHeld: false,
+    });
+  }
+  assert.equal(onlinePlayer.speedMps, 0, 'online car stays at 0 speed until Courir is pressed');
+  assert.equal(onlinePlayer.s, startS, 'online car stays on starting line until Courir is pressed');
+
+  // 2. Pressing & holding Courir launches and accelerates the online car forward
+  for (let i = 0; i < 60; i++) {
+    stepRaceSimulation(onlineState, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      runHeld: true,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.ok(onlinePlayer.speedMps > 20, 'holding Courir accelerates the car in online mode');
+  assert.ok(onlinePlayer.s > startS + 15, 'holding Courir moves car forward down the track');
+
+  // 3. Releasing Courir decelerates the online car down toward 0
+  const peakSpeed = onlinePlayer.speedMps;
+  for (let i = 0; i < 120; i++) {
+    stepRaceSimulation(onlineState, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      runHeld: false,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.ok(onlinePlayer.speedMps < peakSpeed * 0.25, 'releasing Courir slows the car back down');
+
+  // 4. Solo mode still auto-accelerates even with runHeld: false
+  const soloState = createInitialRaceState(null, { mode: 'solo', countdownSec: 0 });
+  soloState.phase = 'playing';
+  soloState.trackItems = [];
+  const soloStartS = soloState.racers[0].s;
+  for (let i = 0; i < 30; i++) {
+    stepRaceSimulation(soloState, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      runHeld: false,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.ok(soloState.racers[0].s > soloStartS + 15, 'solo mode continues auto-accelerating');
+});
+
+
 

@@ -149,6 +149,7 @@ export interface RaceSnapshot {
 export interface RaceInput {
   steerAxis: number; // -1 (left) .. +1 (right)
   sliderTargetNormalized: number | null; // null if keyboard-only, or -1..+1 direct target lane
+  runHeld?: boolean; // required in online mode for the car to start and keep moving
   boostHeld: boolean;
   brakeHeld: boolean;
   fireBombJustPressed?: boolean;
@@ -369,10 +370,10 @@ export function createInitialRaceState(
       colorHex: localSummary?.appearance.colorHex ?? profile.carColorHex,
       accentHex: localSummary?.appearance.accentHex ?? profile.accentColorHex,
       flagId: localSummary?.appearance.flagId ?? profile.flagId,
-      // All online racers start on the exact same starting line s=22
+      // All online racers start on the exact same starting line s=22 and stationary until Courir is pressed
       s: 22,
       laneX: localSummary?.laneX ?? 0,
-      speedMps: initialCountdownSec > 0 ? 0 : 140 / MPS_TO_KMH,
+      speedMps: 0,
       lateralVel: 0,
       steerAngle: 0,
       bodyRoll: 0,
@@ -527,7 +528,7 @@ export function createInitialRaceState(
     maxNitro,
     isBoosting: false,
     isDrafting: false,
-    topSpeedKmh: initialCountdownSec > 0 ? 0 : 140,
+    topSpeedKmh: mode === 'online' || initialCountdownSec > 0 ? 0 : 140,
     overtakes: 0,
     prevPosition: pos,
     cameraTrauma: 0,
@@ -671,7 +672,7 @@ export function stepRaceSimulation(
       } else {
         state.goBannerTimer = 0.9;
         for (let i = 0; i < state.racers.length; i++) {
-          state.racers[i].speedMps = 18;
+          state.racers[i].speedMps = state.mode === 'online' ? 0 : 18;
         }
         state.events.push({
           type: 'countdown_go',
@@ -727,9 +728,12 @@ export function stepRaceSimulation(
     player.explodedTimer = 0;
   }
   {
-    // Nitro boost logic
+    const onlineMode = state.mode === 'online';
+    const isRunning = !onlineMode || Boolean(input.runHeld);
+
+    // Nitro boost logic (requires car to be running in online mode)
     const canStartBoost = state.isBoosting ? state.nitro > 0.5 : state.nitro >= 10;
-    const wantsBoost = input.boostHeld && !input.brakeHeld && canStartBoost;
+    const wantsBoost = isRunning && input.boostHeld && !input.brakeHeld && canStartBoost;
     if (wantsBoost && !state.isBoosting) {
       state.events.push({
         type: 'nitro_start',
@@ -749,12 +753,15 @@ export function stepRaceSimulation(
       state.nitro = Math.min(state.maxNitro, state.nitro + (baseRegen + draftBonus) * dt);
     }
 
-    const minBrakeMps = 95 / MPS_TO_KMH;
+    const minBrakeMps = onlineMode ? 0 : 95 / MPS_TO_KMH;
     const flightBonusMps = player.flightTimer > 0 ? 45 / MPS_TO_KMH : 0;
 
-    let targetSpeedMps = normalMaxMps + flightBonusMps;
-    let accelRate = 1.45 * state.playerAccelMultiplier;
-    if (input.brakeHeld) {
+    let targetSpeedMps = isRunning ? normalMaxMps + flightBonusMps : 0;
+    let accelRate = isRunning ? 1.45 * state.playerAccelMultiplier : 2.8;
+    if (!isRunning) {
+      targetSpeedMps = 0;
+      accelRate = input.brakeHeld ? 4.5 : 2.6;
+    } else if (input.brakeHeld) {
       targetSpeedMps = minBrakeMps;
       accelRate = 3.4;
     } else if (player.flightTimer > 0) {
@@ -771,10 +778,17 @@ export function stepRaceSimulation(
     }
 
     const cornerDrag =
-      player.flightTimer > 0 ? 0 : Math.abs(trackCurv) * player.speedMps * 0.45;
+      player.flightTimer > 0 || !isRunning ? 0 : Math.abs(trackCurv) * player.speedMps * 0.45;
     player.speedMps +=
       (targetSpeedMps - cornerDrag - player.speedMps) * (1 - Math.exp(-accelRate * dt));
-    player.speedMps = Math.max(18, player.speedMps);
+    if (onlineMode) {
+      player.speedMps = Math.max(0, player.speedMps);
+      if (!isRunning && player.speedMps < 0.35) {
+        player.speedMps = 0;
+      }
+    } else {
+      player.speedMps = Math.max(18, player.speedMps);
+    }
 
     const kmh = player.speedMps * MPS_TO_KMH;
     if (kmh > state.topSpeedKmh) {
@@ -789,10 +803,11 @@ export function stepRaceSimulation(
       desiredSteer = Math.max(-1, Math.min(1, laneDiff * 0.48));
     }
 
+    const steerScale = onlineMode && player.speedMps < 0.5 && !isRunning ? 0 : 1;
     const steerSpeed = 11.2 * (input.steerSensitivity ?? 1);
     const centrifugalPush =
       player.flightTimer > 0 ? 0 : -trackCurv * player.speedMps * 0.55;
-    const targetLatVel = desiredSteer * steerSpeed + centrifugalPush;
+    const targetLatVel = (desiredSteer * steerSpeed + centrifugalPush) * steerScale;
     player.lateralVel += (targetLatVel - player.lateralVel) * (1 - Math.exp(-11 * dt));
     player.laneX += player.lateralVel * dt;
     player.s += player.speedMps * dt;

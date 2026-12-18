@@ -1,5 +1,5 @@
-import React, { useRef } from 'react';
-import { Pause, Volume2, VolumeX, Settings, Shield, Zap, Feather } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Pause, Play, Volume2, VolumeX, Settings, Shield, Zap, Feather } from 'lucide-react';
 import type { SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
 
@@ -33,6 +33,7 @@ interface RaceHudProps {
   onPause: () => void;
   onOpenSettings: () => void;
   onSliderInput: (normalized: number | null) => void;
+  onRunChange: (active: boolean) => void;
   onBoostChange: (active: boolean) => void;
 }
 
@@ -47,10 +48,12 @@ export function RaceHud({
   onPause,
   onOpenSettings,
   onSliderInput,
+  onRunChange,
   onBoostChange,
 }: RaceHudProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const [runPressed, setRunPressed] = useState(false);
 
   function updateFromPointer(clientX: number) {
     const el = trackRef.current;
@@ -242,7 +245,7 @@ export function RaceHud({
               data-testid="hud-speed"
               className="text-[26px] font-black italic leading-none text-white tabular-nums"
             >
-              140
+              {mode === 'online' ? '0' : '140'}
             </div>
             <div className="text-[9px] font-bold tracking-widest uppercase text-cyan-300 leading-none mt-0.5">
               {speedUnit === 'mph' ? 'MPH' : 'KM/H'}
@@ -325,9 +328,13 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Bottom Steering Dock + Nitro */}
+      {/* Bottom Steering Dock + Nitro (+ Courir strictly in Online Mode) */}
       <div className="px-4 pb-4 flex flex-col items-center gap-2">
-        <div className="w-full flex items-center justify-end gap-2 px-1">
+        <div
+          className={`w-full flex items-center gap-2 px-1 ${
+            mode === 'online' ? 'justify-between' : 'justify-end'
+          }`}
+        >
           <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
             <button
               type="button"
@@ -337,11 +344,45 @@ export function RaceHud({
               onPointerCancel={() => onBoostChange(false)}
               onPointerLeave={() => onBoostChange(false)}
               aria-label="Activer le Nitro"
-              className="px-3 py-1 rounded bg-cyan-500/90 hover:bg-cyan-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
+              className="px-3 py-1.5 rounded bg-cyan-500/90 hover:bg-cyan-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
             >
               NITRO
             </button>
           </div>
+
+          {mode === 'online' && (
+            <button
+              type="button"
+              data-testid="online-run-btn"
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setRunPressed(true);
+                onRunChange(true);
+              }}
+              onPointerUp={() => {
+                setRunPressed(false);
+                onRunChange(false);
+              }}
+              onPointerCancel={() => {
+                setRunPressed(false);
+                onRunChange(false);
+              }}
+              onPointerLeave={() => {
+                setRunPressed(false);
+                onRunChange(false);
+              }}
+              aria-label="Appuyer pour courir"
+              className={`pointer-events-auto touch-none select-none flex items-center gap-1.5 px-5 py-2.5 rounded-xl font-black italic text-xs tracking-wider uppercase border transition-all cursor-pointer ${
+                runPressed
+                  ? 'bg-emerald-300 text-slate-950 border-white scale-95 shadow-[0_0_22px_rgba(52,211,153,0.9)]'
+                  : 'bg-gradient-to-b from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 text-slate-950 border-emerald-200 shadow-[0_4px_18px_rgba(16,185,129,0.55)]'
+              }`}
+            >
+              <Play className="w-4 h-4 fill-slate-950 shrink-0" />
+              <span>COURIR</span>
+            </button>
+          )}
         </div>
 
         {/* Interactive Slider Track */}

@@ -87,6 +87,7 @@ export default function App() {
   const keysHeldRef = useRef<Set<string>>(new Set());
   const sliderTargetRef = useRef<number | null>(null);
   const touchBoostRef = useRef<boolean>(false);
+  const touchRunRef = useRef<boolean>(false);
 
   const hudRefs = useRef<HudDomRefs>({
     positionText: null,
@@ -211,6 +212,7 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: modeToRun,
@@ -256,6 +258,7 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: 'online',
@@ -302,6 +305,7 @@ export default function App() {
     keysHeldRef.current.clear();
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
+    touchRunRef.current = false;
 
     if (inOnlineRace) {
       gameStateRef.current.phase = 'paused';
@@ -400,6 +404,7 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
       gameStateRef.current.phase = 'paused';
       syncBodyState('paused');
     } else if (current === 'paused') {
@@ -413,6 +418,7 @@ export default function App() {
     keysHeldRef.current.clear();
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
+    touchRunRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
     if (onlineClientRef.current && onlineRoom) {
@@ -664,6 +670,7 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
     };
 
     const handleOnlineEvt = () => {
@@ -710,16 +717,22 @@ export default function App() {
         const keys = keysHeldRef.current;
         const left = keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0;
         const right = keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0;
-        const boost =
-          touchBoostRef.current ||
-          keys.has('Space') ||
-          keys.has('ArrowUp') ||
-          keys.has('KeyW');
+        const isOnline = state.mode === 'online';
+        const runHeld = isOnline
+          ? touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW')
+          : true;
+        const boost = isOnline
+          ? touchBoostRef.current || keys.has('Space')
+          : touchBoostRef.current ||
+            keys.has('Space') ||
+            keys.has('ArrowUp') ||
+            keys.has('KeyW');
         const brake = keys.has('ArrowDown') || keys.has('KeyS');
 
         stepRaceSimulation(state, dt, {
           steerAxis: right - left,
           sliderTargetNormalized: sliderTargetRef.current,
+          runHeld,
           boostHeld: boost,
           brakeHeld: brake,
           steerSensitivity: getSensitivityMultiplier(activeSettings.steeringSensitivity),
@@ -1039,6 +1052,10 @@ export default function App() {
             onSliderInput={(norm) => {
               soundRef.current?.ensureStarted();
               sliderTargetRef.current = norm;
+            }}
+            onRunChange={(active) => {
+              soundRef.current?.ensureStarted();
+              touchRunRef.current = active;
             }}
             onBoostChange={(active) => {
               soundRef.current?.ensureStarted();

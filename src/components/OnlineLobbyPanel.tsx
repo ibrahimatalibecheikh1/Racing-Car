@@ -214,7 +214,7 @@ export function OnlineLobbyPanel({
                 onClearError();
                 onCreateRoom(selectedDuration);
               }}
-              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 hover:from-cyan-400 hover:to-emerald-300 disabled:from-slate-700 disabled:to-slate-800 disabled:text-slate-400 text-slate-950 font-black italic uppercase tracking-wider text-xs shadow-lg active:scale-[0.98] cursor-pointer disabled:cursor-not-allowed"
+              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl btn-online-cta-solid font-black italic uppercase tracking-wider text-xs active:scale-[0.98] cursor-pointer disabled:cursor-not-allowed"
             >
               <Users className="w-4 h-4" />
               <span>Créer une salle ({selectedDuration} min)</span>
@@ -414,7 +414,7 @@ export function OnlineLobbyPanel({
                 onClick={onStartOnlineRace}
                 className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-black italic uppercase tracking-wider text-xs transition-all ${
                   canStart
-                    ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 hover:from-emerald-300 hover:to-cyan-300 text-slate-950 shadow-[0_0_18px_rgba(16,185,129,0.45)] cursor-pointer active:scale-[0.98]'
+                    ? 'btn-online-cta-solid cursor-pointer active:scale-[0.98]'
                     : 'bg-slate-800 border border-white/10 text-slate-400 cursor-not-allowed'
                 }`}
               >

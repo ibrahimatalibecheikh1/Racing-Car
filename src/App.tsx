@@ -104,8 +104,10 @@ export default function App() {
     flightBanner: null,
     countdownOverlay: null,
     countdownText: null,
-    sliderThumb: null,
-    sliderFill: null,
+    infinityOrb: null,
+    infinityTrail: null,
+    infinityActivePath: null,
+    infinityStatusText: null,
   });
 
   const [phase, setPhase] = useState<GamePhase>('loading');
@@ -715,8 +717,6 @@ export default function App() {
         }
       } else if (state.phase === 'playing') {
         const keys = keysHeldRef.current;
-        const left = keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0;
-        const right = keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0;
         const isOnline = state.mode === 'online';
         const runHeld = isOnline
           ? touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW')
@@ -730,7 +730,7 @@ export default function App() {
         const brake = keys.has('ArrowDown') || keys.has('KeyS');
 
         stepRaceSimulation(state, dt, {
-          steerAxis: right - left,
+          steerAxis: 0,
           sliderTargetNormalized: sliderTargetRef.current,
           runHeld,
           boostHeld: boost,
@@ -939,11 +939,11 @@ export default function App() {
   }, [handleToggleMute, syncBodyState, togglePause]);
 
   return (
-    <main className="h-screen w-screen overflow-hidden bg-[#080b12] flex items-center justify-center">
+    <main className="app-viewport-shell w-screen overflow-hidden bg-[#080b12] flex items-center justify-center">
       {/* Strict 9:16 Portrait Racing Viewport */}
       <div
         data-testid="portrait-viewport"
-        className="relative h-full max-h-screen aspect-[9/16] max-w-full overflow-hidden bg-[#12192c] shadow-[0_0_60px_rgba(0,0,0,0.9)] border-x border-white/10"
+        className="relative h-full max-h-full aspect-[9/16] max-w-full overflow-hidden bg-[#12192c] shadow-[0_0_60px_rgba(0,0,0,0.9)] border-x border-white/10"
       >
         {/* Isolated Three.js WebGL Mount */}
         <div ref={mountRef} data-testid="race-canvas-mount" className="absolute inset-0" />

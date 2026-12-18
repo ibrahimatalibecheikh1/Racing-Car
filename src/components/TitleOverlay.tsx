@@ -187,7 +187,7 @@ export function TitleOverlay({
   };
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col justify-between p-3 pointer-events-none">
+    <div className="absolute inset-0 z-20 flex flex-col justify-between p-3 safe-bottom-dock pointer-events-none">
       {/* Atmospheric Choice Hub Framing over live 3D showcase (zero baked text overlap) */}
       {isChoiceHub && (
         <div
@@ -608,12 +608,12 @@ export function TitleOverlay({
                   data-testid="bottom-course-btn"
                   data-start="true"
                   onClick={() => onStartRace('solo')}
-                  className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-black italic shadow-[0_0_20px_rgba(251,191,36,0.45)] border border-amber-200 active:scale-[0.97] transition-all cursor-pointer"
+                  className="btn-course-solid relative z-10 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl font-black italic active:scale-[0.97] transition-transform cursor-pointer opacity-100 visible"
                 >
-                  <Play className="w-4 h-4 fill-slate-950 shrink-0" />
+                  <Play className="w-4 h-4 fill-[#020617] text-[#020617] shrink-0" />
                   <div className="flex flex-col items-start leading-none">
-                    <span className="text-[12px] uppercase tracking-wider">Course</span>
-                    <span className="text-[9px] not-italic font-extrabold uppercase tracking-wider text-slate-900 mt-0.5">
+                    <span className="text-[12px] uppercase tracking-wider text-[#020617]">Course</span>
+                    <span className="text-[9px] not-italic font-extrabold uppercase tracking-wider text-[#0f172a] mt-0.5">
                       Niv. {profile.currentLevel}
                     </span>
                   </div>

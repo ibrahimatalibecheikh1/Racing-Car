@@ -1,7 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Pause, Play, Volume2, VolumeX, Settings, Shield, Zap, Feather } from 'lucide-react';
 import type { SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
+import {
+  INFINITY_AMP_X,
+  INFINITY_AMP_Y,
+  buildInfinitySvgPath,
+  createInfinityGestureState,
+  resetInfinityGesture,
+  sampleInfinityPoint,
+  stepInfinityGesture,
+  type InfinityGestureState,
+} from '../game/infinityControl';
 
 export interface HudDomRefs {
   positionText: HTMLSpanElement | null;
@@ -18,9 +28,14 @@ export interface HudDomRefs {
   flightBanner: HTMLDivElement | null;
   countdownOverlay: HTMLDivElement | null;
   countdownText: HTMLSpanElement | null;
-  sliderThumb: HTMLDivElement | null;
-  sliderFill: HTMLDivElement | null;
+  infinityOrb: SVGGElement | null;
+  infinityTrail: SVGPolylineElement | null;
+  infinityActivePath: SVGPathElement | null;
+  infinityStatusText: HTMLSpanElement | null;
 }
+
+const INF_SCALE_X = 98 / INFINITY_AMP_X;
+const INF_SCALE_Y = 34 / INFINITY_AMP_Y;
 
 interface RaceHudProps {
   hudRefs: React.MutableRefObject<HudDomRefs>;
@@ -51,50 +66,152 @@ export function RaceHud({
   onRunChange,
   onBoostChange,
 }: RaceHudProps) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
+  const gestureRef = useRef<InfinityGestureState>(createInfinityGestureState());
   const [runPressed, setRunPressed] = useState(false);
 
-  function updateFromPointer(clientX: number) {
-    const el = trackRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const usableHalf = Math.max(1, rect.width * 0.44);
-    const center = rect.left + rect.width * 0.5;
-    const norm = Math.max(-1, Math.min(1, (clientX - center) / usableHalf));
-    onSliderInput(norm);
+  const infinityPathD = useMemo(
+    () => buildInfinitySvgPath(INF_SCALE_X, INF_SCALE_Y),
+    []
+  );
 
-    if (hudRefs.current.sliderThumb) {
-      const pct = 50 + norm * 38;
-      hudRefs.current.sliderThumb.style.left = `${pct}%`;
+  const arrowMarkers = useMemo(() => {
+    const sampleAngles = [Math.PI * 0.28, Math.PI * 0.72, Math.PI * 1.28, Math.PI * 1.72];
+    return sampleAngles.map((angle, idx) => {
+      const p0 = sampleInfinityPoint(angle);
+      const p1 = sampleInfinityPoint(angle + 0.06);
+      const x0 = p0.nx * INF_SCALE_X;
+      const y0 = p0.ny * INF_SCALE_Y;
+      const x1 = p1.nx * INF_SCALE_X;
+      const y1 = p1.ny * INF_SCALE_Y;
+      const deg = (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI;
+      return { id: idx, x: x0, y: y0, deg };
+    });
+  }, []);
+
+  function getNormalizedFromPointer(clientX: number, clientY: number): { nx: number; ny: number } | null {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      return { nx: svgPt.x / INF_SCALE_X, ny: svgPt.y / INF_SCALE_Y };
     }
-    if (hudRefs.current.sliderFill) {
-      const fillPct = Math.max(6, Math.min(96, 50 + norm * 42));
-      hudRefs.current.sliderFill.style.width = `${fillPct}%`;
+    const rect = svg.getBoundingClientRect();
+    const vx = ((clientX - rect.left) / Math.max(1, rect.width)) * 240 - 120;
+    const vy = ((clientY - rect.top) / Math.max(1, rect.height)) * 96 - 48;
+    return { nx: vx / INF_SCALE_X, ny: vy / INF_SCALE_Y };
+  }
+
+  function applyInfinityVisuals(
+    vx: number,
+    vy: number,
+    state: InfinityGestureState,
+    statusLabel: string,
+    statusTone: 'idle' | 'ok' | 'warn'
+  ) {
+    const orb = hudRefs.current.infinityOrb;
+    if (orb) {
+      orb.setAttribute('transform', `translate(${vx.toFixed(1)}, ${vy.toFixed(1)})`);
+      const circle = orb.querySelector('circle');
+      if (circle) {
+        circle.setAttribute(
+          'stroke',
+          statusTone === 'warn'
+            ? 'rgba(251, 191, 36, 0.72)'
+            : statusTone === 'ok'
+            ? 'rgba(34, 211, 238, 0.80)'
+            : 'rgba(255, 255, 255, 0.68)'
+        );
+      }
+    }
+    const trail = hudRefs.current.infinityTrail;
+    if (trail) {
+      const pts = state.trail
+        .map((p) => `${(p.x * INF_SCALE_X).toFixed(1)},${(p.y * INF_SCALE_Y).toFixed(1)}`)
+        .join(' ');
+      trail.setAttribute('points', pts);
+      trail.setAttribute(
+        'stroke',
+        statusTone === 'warn' ? 'rgba(251, 191, 36, 0.62)' : 'rgba(56, 189, 248, 0.62)'
+      );
+    }
+    const activePath = hudRefs.current.infinityActivePath;
+    if (activePath) {
+      activePath.setAttribute(
+        'stroke',
+        statusTone === 'warn'
+          ? 'rgba(251, 191, 36, 0.50)'
+          : statusTone === 'ok'
+          ? 'rgba(34, 211, 238, 0.56)'
+          : 'rgba(226, 232, 240, 0.38)'
+      );
+    }
+    const label = hudRefs.current.infinityStatusText;
+    if (label) {
+      label.textContent = statusLabel;
+      label.style.color =
+        statusTone === 'warn'
+          ? 'rgba(252, 211, 77, 0.78)'
+          : statusTone === 'ok'
+          ? 'rgba(103, 232, 249, 0.76)'
+          : 'rgba(255, 255, 255, 0.65)';
+    }
+  }
+
+  function updateFromPointer(clientX: number, clientY: number, isDownEvent: boolean) {
+    const normPt = getNormalizedFromPointer(clientX, clientY);
+    if (!normPt) return;
+
+    const result = stepInfinityGesture(gestureRef.current, normPt.nx, normPt.ny, isDownEvent);
+    gestureRef.current = result.state;
+    onSliderInput(result.steerNormalized);
+
+    if (result.onTrack) {
+      applyInfinityVisuals(
+        result.curvePoint.nx * INF_SCALE_X,
+        result.curvePoint.ny * INF_SCALE_Y,
+        result.state,
+        result.steerNormalized !== null && Math.abs(result.steerNormalized) > 0.2
+          ? result.steerNormalized < 0
+            ? '∞ GAUCHE'
+            : '∞ DROITE'
+          : '∞ CENTRÉ',
+        'ok'
+      );
+    } else {
+      applyInfinityVisuals(
+        normPt.nx * INF_SCALE_X,
+        normPt.ny * INF_SCALE_Y,
+        result.state,
+        'SUIVEZ LE SIGNE ∞',
+        'warn'
+      );
     }
   }
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     draggingRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
-    updateFromPointer(e.clientX);
+    updateFromPointer(e.clientX, e.clientY, true);
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     if (!draggingRef.current) return;
-    updateFromPointer(e.clientX);
+    updateFromPointer(e.clientX, e.clientY, false);
   }
 
   function handlePointerUp() {
     if (!draggingRef.current) return;
     draggingRef.current = false;
+    gestureRef.current = resetInfinityGesture();
     onSliderInput(null);
-    if (hudRefs.current.sliderThumb) {
-      hudRefs.current.sliderThumb.style.left = '50%';
-    }
-    if (hudRefs.current.sliderFill) {
-      hudRefs.current.sliderFill.style.width = '50%';
-    }
+    applyInfinityVisuals(0, 0, gestureRef.current, 'GLISSER EN ∞', 'idle');
   }
 
   return (
@@ -328,8 +445,8 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Bottom Steering Dock + Nitro (+ Courir strictly in Online Mode) */}
-      <div className="px-4 pb-4 flex flex-col items-center gap-2">
+      {/* Bottom Steering Dock: Nitro + Courir (Online only) + Infinity Sign (∞) Gesture Pad */}
+      <div className="px-3.5 safe-bottom-dock flex flex-col items-center gap-2">
         <div
           className={`w-full flex items-center gap-2 px-1 ${
             mode === 'online' ? 'justify-between' : 'justify-end'
@@ -344,7 +461,7 @@ export function RaceHud({
               onPointerCancel={() => onBoostChange(false)}
               onPointerLeave={() => onBoostChange(false)}
               aria-label="Activer le Nitro"
-              className="px-3 py-1.5 rounded bg-cyan-500/90 hover:bg-cyan-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-[#06b6d4] hover:bg-[#22d3ee] active:scale-95 text-[#020617] border border-[#a5f3fc] font-black italic text-[11px] tracking-wider uppercase shadow-md cursor-pointer"
             >
               NITRO
             </button>
@@ -373,49 +490,147 @@ export function RaceHud({
                 onRunChange(false);
               }}
               aria-label="Appuyer pour courir"
-              className={`pointer-events-auto touch-none select-none flex items-center gap-1.5 px-5 py-2.5 rounded-xl font-black italic text-xs tracking-wider uppercase border transition-all cursor-pointer ${
-                runPressed
-                  ? 'bg-emerald-300 text-slate-950 border-white scale-95 shadow-[0_0_22px_rgba(52,211,153,0.9)]'
-                  : 'bg-gradient-to-b from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 text-slate-950 border-emerald-200 shadow-[0_4px_18px_rgba(16,185,129,0.55)]'
+              className={`pointer-events-auto relative z-10 touch-none select-none opacity-100 visible flex items-center gap-1.5 px-5 py-2.5 rounded-xl font-black italic text-xs tracking-wider uppercase transition-transform cursor-pointer ${
+                runPressed ? 'btn-courir-solid-active scale-95' : 'btn-courir-solid'
               }`}
             >
-              <Play className="w-4 h-4 fill-slate-950 shrink-0" />
-              <span>COURIR</span>
+              <Play className="w-4 h-4 fill-[#020617] text-[#020617] shrink-0" />
+              <span className="text-[#020617]">COURIR</span>
             </button>
           )}
         </div>
 
-        {/* Interactive Slider Track */}
+        {/* Cardless Low-Opacity Infinity Sign (∞) Gesture Steering Zone */}
         <div
-          ref={trackRef}
-          data-testid="steering-slider"
+          ref={padRef}
+          data-testid="infinity-steering-pad"
+          role="application"
+          aria-label="Zone de conduite en signe infini"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="pointer-events-auto relative w-full h-11 rounded-full border border-white/30 bg-[#0d1626]/85 shadow-[0_4px_18px_rgba(0,0,0,0.55)] cursor-ew-resize touch-none overflow-hidden"
+          className="pointer-events-auto relative w-full h-[108px] bg-transparent border-0 shadow-none cursor-crosshair touch-none select-none overflow-hidden flex flex-col items-center pt-1 pb-0.5 px-1"
         >
-          <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 h-2.5 rounded-full bg-slate-800/90 border border-white/15 overflow-hidden">
-            <div
-              ref={(el) => {
-                hudRefs.current.sliderFill = el;
-              }}
-              className="h-full bg-cyan-400/80"
-              style={{ width: '50%' }}
-            />
-          </div>
-
-          <div
+          {/* Subtle Header Label (no box, low opacity) */}
+          <span
             ref={(el) => {
-              hudRefs.current.sliderThumb = el;
+              hudRefs.current.infinityStatusText = el;
             }}
-            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-16 h-8 rounded-full bg-slate-100 border-2 border-cyan-300 shadow-[0_0_16px_rgba(56,189,248,0.85)] flex items-center justify-center pointer-events-none"
-            style={{ left: '50%' }}
+            data-testid="infinity-status-text"
+            className="shrink-0 text-[9px] font-black uppercase tracking-[0.2em] text-white/65 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)] leading-none mb-0.5 pointer-events-none"
           >
-            <svg viewBox="0 0 24 24" className="w-4 h-4 text-slate-800" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 11V4a1 1 0 1 1 2 0v6h1a2 2 0 0 1 2 2v1.5a4.5 4.5 0 0 1-4.5 4.5H11a4 4 0 0 1-3.5-2.1L6 13a1 1 0 0 1 1.6-1.1L9.5 13V6a1 1 0 1 1 2 0v5h.5z" />
-            </svg>
-          </div>
+            GLISSER EN ∞
+          </span>
+
+          <svg
+            ref={svgRef}
+            viewBox="-122 -50 244 100"
+            preserveAspectRatio="xMidYMid meet"
+            className="w-full flex-1 min-h-0 pointer-events-none"
+          >
+            {/* Subtle dark halo for contrast on bright car paint */}
+            <path
+              d={infinityPathD}
+              fill="none"
+              stroke="rgba(2, 6, 23, 0.34)"
+              strokeWidth="9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {/* Low-opacity ∞ guide rail */}
+            <path
+              ref={(el) => {
+                hudRefs.current.infinityActivePath = el;
+              }}
+              d={infinityPathD}
+              fill="none"
+              stroke="rgba(226, 232, 240, 0.38)"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {/* Faint dashed centerline inside ∞ */}
+            <path
+              d={infinityPathD}
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.24)"
+              strokeWidth="1"
+              strokeDasharray="4 6"
+            />
+
+            {/* Subtle directional chevrons along the ∞ loops */}
+            {arrowMarkers.map((m) => (
+              <g key={m.id} transform={`translate(${m.x.toFixed(1)}, ${m.y.toFixed(1)}) rotate(${m.deg.toFixed(1)})`}>
+                <path
+                  d="M -3 -3 L 3 0 L -3 3"
+                  fill="none"
+                  stroke="rgba(255, 255, 255, 0.55)"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </g>
+            ))}
+
+            {/* Faint Left / Right loop labels */}
+            <text
+              x="-60"
+              y="4"
+              textAnchor="middle"
+              fill="rgba(255, 255, 255, 0.52)"
+              fontSize="10"
+              fontWeight="900"
+              fontStyle="italic"
+            >
+              G
+            </text>
+            <text
+              x="60"
+              y="4"
+              textAnchor="middle"
+              fill="rgba(255, 255, 255, 0.52)"
+              fontSize="10"
+              fontWeight="900"
+              fontStyle="italic"
+            >
+              D
+            </text>
+
+            {/* Subtle live finger trail */}
+            <polyline
+              ref={(el) => {
+                hudRefs.current.infinityTrail = el;
+              }}
+              points=""
+              fill="none"
+              stroke="rgba(56, 189, 248, 0.62)"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity="0.78"
+            />
+
+            {/* Semi-transparent sliding puck */}
+            <g
+              ref={(el) => {
+                hudRefs.current.infinityOrb = el;
+              }}
+              transform="translate(0, 0)"
+            >
+              <circle
+                cx="0"
+                cy="0"
+                r="9.5"
+                fill="rgba(15, 23, 42, 0.34)"
+                stroke="rgba(255, 255, 255, 0.68)"
+                strokeWidth="2.2"
+              />
+              <circle cx="0" cy="0" r="3.4" fill="rgba(56, 189, 248, 0.85)" />
+            </g>
+          </svg>
         </div>
       </div>
     </div>

@@ -588,3 +588,147 @@ test('online mode spawns only connected human friends (zero AI bots) and finaliz
   assert.equal(snap.onlineStandings?.length, 2);
 });
 
+test('5 animated drivers match exact EXP/prices, boost EXP, and online mode equalizes all cars', async () => {
+  const {
+    CHARACTER_CATALOG,
+    buyOrEquipCharacter,
+    computeRaceExpEarned,
+    getCarPerformanceStats,
+  } = await import('./profile');
+
+  assert.equal(CHARACTER_CATALOG.length, 5);
+  const cherif = CHARACTER_CATALOG.find((c) => c.id === 'cherif-kane');
+  const abdou = CHARACTER_CATALOG.find((c) => c.id === 'abdou-faye');
+  const ogo = CHARACTER_CATALOG.find((c) => c.id === 'ogo');
+  const city = CHARACTER_CATALOG.find((c) => c.id === 'ndiaye-city');
+  const nopp = CHARACTER_CATALOG.find((c) => c.id === 'ndiaye-nopp');
+
+  assert.ok(cherif && abdou && ogo && city && nopp);
+  assert.equal(cherif.priceCoins, 35000);
+  assert.equal(cherif.priceDiamonds, 1000);
+  assert.equal(cherif.expIsMultiplier, true);
+  assert.equal(cherif.expBonusValue, 1000);
+
+  assert.equal(abdou.priceCoins, 16000);
+  assert.equal(abdou.priceDiamonds, 700);
+  assert.equal(abdou.expBonusValue, 500);
+
+  for (const c of [ogo, city, nopp]) {
+    assert.equal(c.priceCoins, 12000);
+    assert.equal(c.priceDiamonds, 450);
+    assert.equal(c.expBonusValue, 350);
+  }
+
+  // Buy & equip Chérif Kane
+  const richProfile = { ...DEFAULT_PROFILE, coins: 40000, diamonds: 1500 };
+  const res = buyOrEquipCharacter(richProfile, 'cherif-kane');
+  assert.equal(res.ok, true);
+  assert.equal(res.profile.coins, 5000);
+  assert.equal(res.profile.diamonds, 500);
+  assert.equal(res.profile.equippedCharacterId, 'cherif-kane');
+
+  // EXP multiplier vs flat bonus
+  assert.equal(computeRaceExpEarned(1, 'solo', DEFAULT_PROFILE), 120);
+  assert.equal(computeRaceExpEarned(1, 'solo', res.profile), 120_000);
+  assert.equal(computeRaceExpEarned(1, 'solo', { ...DEFAULT_PROFILE, equippedCharacterId: 'abdou-faye' }), 620);
+  assert.equal(computeRaceExpEarned(1, 'solo', { ...DEFAULT_PROFILE, equippedCharacterId: 'ogo' }), 470);
+  assert.equal(computeRaceExpEarned(1, 'online', res.profile), 140);
+
+  // Solo uses upgrades + character; Online forces 100% equal baseline stats
+  const maxedProfile = {
+    ...res.profile,
+    equippedCarId: 'valhalla-z',
+    upgrades: { engine: 5, accel: 5, nitro: 5, bombs: 5 },
+  };
+  const soloStats = getCarPerformanceStats(maxedProfile, 'solo');
+  const onlineStatsMaxed = getCarPerformanceStats(maxedProfile, 'online');
+  const onlineStatsStock = getCarPerformanceStats(DEFAULT_PROFILE, 'online');
+
+  assert.ok(soloStats.topSpeedBonusKmh > onlineStatsMaxed.topSpeedBonusKmh);
+  assert.deepEqual(onlineStatsMaxed, onlineStatsStock, 'online mode equalizes all cars');
+});
+
+test('track includes dirt dunes, 4 road zones, 4 obstacle variants, max-1 volant flight, and double-bomb 4s explosion', async () => {
+  const { getRoadZoneAt } = await import('./trackMath');
+
+  assert.equal(getRoadZoneAt(200), 'asphalt');
+  assert.equal(getRoadZoneAt(900), 'dirt_dune');
+  assert.equal(getRoadZoneAt(1700), 'laterite');
+  assert.equal(getRoadZoneAt(2500), 'coastal');
+
+  const state = createInitialRaceState(null, { mode: 'solo', level: 4, seed: 99 });
+  state.phase = 'playing';
+
+  const volantCount = state.trackItems.filter((it) => it.kind === 'volant').length;
+  assert.ok(volantCount <= 1, 'volant flight pickup is very rare (max 1 per race)');
+
+  const variants = new Set(
+    state.trackItems
+      .filter((it) => it.kind === 'obstacle')
+      .map((it) => it.obstacleVariant)
+  );
+  assert.ok(variants.size >= 4, 'track spawns all 4 obstacle variants');
+
+  // Test Volant pickup lifts car over obstacle safely
+  const player = state.racers[0];
+  state.flightUsedInRace = false;
+  state.trackItems = [
+    { id: 101, kind: 'volant', s: player.s + 0.5, laneX: player.laneX, collected: false },
+    { id: 102, kind: 'obstacle', obstacleVariant: 'rock', s: player.s + 6, laneX: player.laneX, collected: false },
+  ];
+  for (let i = 0; i < 12; i++) {
+    stepRaceSimulation(state, 0.04, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.equal(state.flightUsedInRace, true);
+  assert.ok(player.flightTimer > 4, 'volant triggers multi-second flight');
+  assert.ok(player.altitudeY > 2.5, 'car lifts into the air to fly over obstacles');
+  assert.equal(player.hitFlashTimer, 0, 'flying car clears ground obstacles without crashing');
+
+  // Test Double Bomb fires with 2 ammo and explodes rival for 4s then restarts
+  player.flightTimer = 0;
+  player.altitudeY = 0;
+  state.bombsAmmo = 3;
+  const rival = state.racers[1];
+  rival.s = player.s + 12;
+  rival.laneX = player.laneX;
+  rival.shieldTimer = 0;
+  state.trackItems = [];
+
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+    fireDoubleBombJustPressed: true,
+  });
+  assert.equal(state.bombsAmmo, 1, 'double bomb consumes 2 bombs');
+
+  for (let i = 0; i < 20; i++) {
+    stepRaceSimulation(state, 0.03, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.ok(rival.explodedTimer > 2.5, 'double bomb triggers 4s explosion state on rival');
+
+  // Step 4.2s forward -> rival explodes down to 0 and auto-restarts moving forward
+  for (let i = 0; i < 85; i++) {
+    stepRaceSimulation(state, 0.05, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.equal(rival.explodedTimer, 0, 'rival finishes 4s explosion countdown and restarts');
+  assert.ok(rival.speedMps > 20, 'restarted car accelerates back into the race');
+});
+
+

@@ -84,6 +84,11 @@ test('RoomManager caps rooms strictly at 5 human players and computes distance s
   // Start race at t=2000 (countdown 3s -> raceStart=5000, raceEnd=125000)
   const started = mgr.startRace('p1', 2000);
   assert.equal(started.ok, true);
+  if (started.ok) {
+    for (const pl of started.room.players) {
+      assert.equal(pl.s, 22, 'every online racer starts on the exact same starting line');
+    }
+  }
 
   mgr.applyTelemetry('p1', {
     s: 1200,
@@ -95,6 +100,8 @@ test('RoomManager caps rooms strictly at 5 human players and computes distance s
     shieldActive: false,
     speedBoostActive: false,
     stunned: false,
+    exploded: false,
+    flying: false,
     topSpeedKmh: 245,
   });
   mgr.applyTelemetry('p2', {
@@ -107,6 +114,8 @@ test('RoomManager caps rooms strictly at 5 human players and computes distance s
     shieldActive: false,
     speedBoostActive: true,
     stunned: false,
+    exploded: false,
+    flying: false,
     topSpeedKmh: 280,
   });
 

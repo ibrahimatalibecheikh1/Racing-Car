@@ -9,6 +9,7 @@ export function profileToAppearance(profile: PlayerProfile): OnlinePlayerAppeara
   return {
     username: profile.username || 'PILOTE_2027',
     carId: profile.equippedCarId || 'veloce-gt',
+    characterId: profile.equippedCharacterId ?? null,
     colorHex: profile.carColorHex,
     accentHex: profile.accentColorHex,
     rimStyle: profile.rimStyle,

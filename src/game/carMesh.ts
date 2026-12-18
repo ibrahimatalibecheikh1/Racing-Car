@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { type CarBodyStyle, type CarModelSpec, type RimStyle } from './profile';
+import {
+  getCharacterSpec,
+  type CarBodyStyle,
+  type CarModelSpec,
+  type RimStyle,
+} from './profile';
 import { drawFlagArtwork } from './textures';
 
 export interface CarMeshRig {
@@ -16,7 +21,8 @@ export interface CarMeshRig {
   setWingStyle: (style: CarModelSpec['wingStyle']) => void;
   setBodyStyle: (style: CarBodyStyle) => void;
   setFlag: (flagId: string) => void;
-  animateEffects: (elapsedSec: number, shieldActive: boolean) => void;
+  setDriverCharacter: (characterId: string | null) => void;
+  animateEffects: (elapsedSec: number, shieldActive: boolean, flying?: boolean) => void;
   dispose: () => void;
 }
 
@@ -26,6 +32,7 @@ let sharedGeos: {
   canopy: THREE.BufferGeometry;
   wing: THREE.BufferGeometry;
   wingUpper: THREE.BufferGeometry;
+  flightWing: THREE.BufferGeometry;
   rearFascia: THREE.BufferGeometry;
   diffuser: THREE.BufferGeometry;
   tire: THREE.BufferGeometry;
@@ -50,6 +57,17 @@ let sharedGeos: {
   flagPole: THREE.BufferGeometry;
   flagCloth: THREE.BufferGeometry;
   shieldDome: THREE.BufferGeometry;
+  drvTorso: THREE.BufferGeometry;
+  drvHead: THREE.BufferGeometry;
+  drvHair: THREE.BufferGeometry;
+  drvLeg: THREE.BufferGeometry;
+  drvArm: THREE.BufferGeometry;
+  drvShoe: THREE.BufferGeometry;
+  drvPack: THREE.BufferGeometry;
+  drvGlasses: THREE.BufferGeometry;
+  drvChain: THREE.BufferGeometry;
+  drvHeadset: THREE.BufferGeometry;
+  drvWatch: THREE.BufferGeometry;
 } | null = null;
 
 function ensureSharedGeometries() {
@@ -102,6 +120,7 @@ function ensureSharedGeometries() {
 
   const wing = new THREE.BoxGeometry(1.92, 0.05, 0.32);
   const wingUpper = new THREE.BoxGeometry(1.76, 0.04, 0.24);
+  const flightWing = new THREE.BoxGeometry(1.65, 0.06, 0.78);
   const rearFascia = new THREE.BoxGeometry(1.78, 0.3, 0.14);
   const diffuser = new THREE.BoxGeometry(1.58, 0.18, 0.18);
 
@@ -145,11 +164,23 @@ function ensureSharedGeometries() {
 
   const flagPole = new THREE.CylinderGeometry(0.025, 0.032, 1.1, 8);
   const flagCloth = new THREE.PlaneGeometry(0.84, 0.52);
-  // Pivot flag cloth on the front edge so it trails rearward (+Z)
   flagCloth.rotateY(Math.PI / 2);
   flagCloth.translate(0, 0, 0.42);
 
   const shieldDome = new THREE.IcosahedronGeometry(2.62, 1);
+
+  // Stylized 3D Driver geometries (stands at height ~1.72m beside the car in garage showcase)
+  const drvTorso = new THREE.BoxGeometry(0.46, 0.58, 0.26);
+  const drvHead = new THREE.SphereGeometry(0.17, 14, 12);
+  const drvHair = new THREE.SphereGeometry(0.175, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62);
+  const drvLeg = new THREE.CylinderGeometry(0.085, 0.072, 0.72, 10);
+  const drvArm = new THREE.CylinderGeometry(0.065, 0.055, 0.52, 10);
+  const drvShoe = new THREE.BoxGeometry(0.15, 0.1, 0.24);
+  const drvPack = new THREE.BoxGeometry(0.38, 0.46, 0.18);
+  const drvGlasses = new THREE.BoxGeometry(0.28, 0.085, 0.12);
+  const drvChain = new THREE.TorusGeometry(0.12, 0.02, 8, 16);
+  const drvHeadset = new THREE.TorusGeometry(0.19, 0.025, 8, 16, Math.PI);
+  const drvWatch = new THREE.CylinderGeometry(0.07, 0.07, 0.06, 10);
 
   sharedGeos = {
     hull,
@@ -157,6 +188,7 @@ function ensureSharedGeometries() {
     canopy,
     wing,
     wingUpper,
+    flightWing,
     rearFascia,
     diffuser,
     tire,
@@ -181,6 +213,17 @@ function ensureSharedGeometries() {
     flagPole,
     flagCloth,
     shieldDome,
+    drvTorso,
+    drvHead,
+    drvHair,
+    drvLeg,
+    drvArm,
+    drvShoe,
+    drvPack,
+    drvGlasses,
+    drvChain,
+    drvHeadset,
+    drvWatch,
   };
   return sharedGeos;
 }
@@ -270,6 +313,29 @@ export function createSupercarMesh(options: {
   roofScoopMesh.position.set(0, 1.15, 0.24);
   roofScoopMesh.visible = false;
   chassisGroup.add(roofScoopMesh);
+
+  // Retractable Aero Flight Wings ("Volant" pickup)
+  const flightWingMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 1.4,
+    metalness: 0.75,
+    roughness: 0.2,
+  });
+  disposables.push(flightWingMat);
+
+  const flightWingsGroup = new THREE.Group();
+  const fwL = new THREE.Mesh(geos.flightWing, flightWingMat);
+  fwL.position.set(-1.68, 0.56, 0.12);
+  fwL.rotation.z = 0.14;
+  fwL.rotation.y = 0.24;
+  const fwR = new THREE.Mesh(geos.flightWing, flightWingMat);
+  fwR.position.set(1.68, 0.56, 0.12);
+  fwR.rotation.z = -0.14;
+  fwR.rotation.y = -0.24;
+  flightWingsGroup.add(fwL, fwR);
+  flightWingsGroup.visible = false;
+  chassisGroup.add(flightWingsGroup);
 
   // Rear Spoiler Wing + Optional Bi-Plane / Proto Upper Blade
   const wingMesh = new THREE.Mesh(geos.wing, carbonMaterial);
@@ -431,7 +497,7 @@ export function createSupercarMesh(options: {
   flagClothMesh.position.set(-0.78, 1.66, 1.72);
   chassisGroup.add(flagClothMesh);
 
-  // Protective Shield Energy Bubble (active when shield pickup is active)
+  // Protective Shield Energy Bubble
   const shieldMat = new THREE.MeshBasicMaterial({
     color: 0x34d399,
     wireframe: true,
@@ -514,6 +580,99 @@ export function createSupercarMesh(options: {
   const shadowMesh = new THREE.Mesh(geos.shadowPlane, shadowMat);
   shadowMesh.position.set(0, 0.025, 0);
   root.add(shadowMesh);
+
+  // Stylized 3D Driver Standee standing right beside the car in Garage Showroom
+  const driverGroup = new THREE.Group();
+  driverGroup.position.set(-1.82, 0, -0.35);
+  driverGroup.rotation.y = 0.28;
+  driverGroup.visible = false;
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0x3b261c, roughness: 0.62 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.55 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.65 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.18 });
+  const glassesMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.55, roughness: 0.18 });
+  disposables.push(skinMat, hairMat, shirtMat, pantsMat, goldMat, glassesMat);
+
+  const drvUpperBody = new THREE.Group();
+  drvUpperBody.position.set(0, 0.72, 0);
+
+  const legL = new THREE.Mesh(geos.drvLeg, pantsMat);
+  legL.position.set(-0.11, 0.36, 0);
+  const legR = new THREE.Mesh(geos.drvLeg, pantsMat);
+  legR.position.set(0.11, 0.36, 0);
+  const shoeL = new THREE.Mesh(geos.drvShoe, carbonMaterial);
+  shoeL.position.set(-0.11, 0.05, -0.04);
+  const shoeR = new THREE.Mesh(geos.drvShoe, carbonMaterial);
+  shoeR.position.set(0.11, 0.05, -0.04);
+
+  const torsoMesh = new THREE.Mesh(geos.drvTorso, shirtMat);
+  torsoMesh.position.set(0, 0.29, 0);
+  torsoMesh.castShadow = true;
+
+  const armL = new THREE.Mesh(geos.drvArm, shirtMat);
+  armL.position.set(-0.3, 0.28, 0);
+  armL.rotation.z = 0.15;
+  const armR = new THREE.Mesh(geos.drvArm, shirtMat);
+  armR.position.set(0.3, 0.28, 0);
+  armR.rotation.z = -0.15;
+
+  const drvHeadGroup = new THREE.Group();
+  drvHeadGroup.position.set(0, 0.74, 0);
+  const headMesh = new THREE.Mesh(geos.drvHead, skinMat);
+  const hairMesh = new THREE.Mesh(geos.drvHair, hairMat);
+  hairMesh.position.set(0, 0.02, 0.01);
+  drvHeadGroup.add(headMesh, hairMesh);
+
+  // Driver-specific 3D accessories
+  const accBackpack = new THREE.Mesh(geos.drvPack, carbonMaterial);
+  accBackpack.position.set(0, 0.3, 0.2);
+
+  const accGlasses = new THREE.Mesh(geos.drvGlasses, glassesMat);
+  accGlasses.position.set(0, 0.02, -0.14);
+  drvHeadGroup.add(accGlasses);
+
+  const accChain = new THREE.Mesh(geos.drvChain, goldMat);
+  accChain.position.set(0, 0.56, -0.13);
+  accChain.rotation.x = 0.4;
+
+  const accHeadset = new THREE.Mesh(geos.drvHeadset, chromeMat);
+  accHeadset.position.set(0, 0.04, 0);
+  drvHeadGroup.add(accHeadset);
+
+  const accWatch = new THREE.Mesh(geos.drvWatch, chromeMat);
+  accWatch.position.set(-0.3, 0.12, 0);
+
+  drvUpperBody.add(torsoMesh, armL, armR, drvHeadGroup, accBackpack, accChain, accWatch);
+  driverGroup.add(legL, legR, shoeL, shoeR, drvUpperBody);
+  root.add(driverGroup);
+
+  function setDriverCharacter(characterId: string | null) {
+    const char = getCharacterSpec(characterId);
+    if (!char) {
+      driverGroup.visible = false;
+      return;
+    }
+    driverGroup.visible = true;
+    shirtMat.color.setHex(char.suitHex);
+    pantsMat.color.setHex(
+      char.id === 'cherif-kane'
+        ? 0x5c2020
+        : char.id === 'abdou-faye'
+        ? 0xd1d5db
+        : char.id === 'ogo'
+        ? 0x365314
+        : char.id === 'ndiaye-city'
+        ? 0xe2e8f0
+        : 0x334155
+    );
+    accBackpack.visible = char.accessory === 'backpack';
+    accWatch.visible = char.accessory === 'watch';
+    accGlasses.visible = char.accessory === 'glasses';
+    accChain.visible = char.accessory === 'chain';
+    accHeadset.visible = char.accessory === 'headset';
+  }
 
   function setCustomText(text: string, colorCss: string) {
     const trimmed = text.trim();
@@ -644,9 +803,21 @@ export function createSupercarMesh(options: {
   }
 
   const flagPhase = options.isPlayer ? 0 : Math.random() * Math.PI * 2;
-  function animateEffects(elapsedSec: number, shieldActive: boolean) {
+  function animateEffects(elapsedSec: number, shieldActive: boolean, flying = false) {
     flagClothMesh.rotation.y = 0.48 + Math.sin(elapsedSec * 7.5 + flagPhase) * 0.2;
     flagClothMesh.rotation.z = Math.cos(elapsedSec * 5.2 + flagPhase) * 0.06;
+
+    flightWingsGroup.visible = flying;
+    if (flying) {
+      fwL.rotation.z = 0.14 + Math.sin(elapsedSec * 12) * 0.04;
+      fwR.rotation.z = -0.14 - Math.sin(elapsedSec * 12) * 0.04;
+    }
+
+    if (driverGroup.visible) {
+      drvUpperBody.position.y = 0.72 + Math.sin(elapsedSec * 2.4) * 0.018;
+      drvHeadGroup.rotation.y = Math.sin(elapsedSec * 1.4) * 0.14;
+      armR.rotation.z = -0.18 - Math.sin(elapsedSec * 2.8) * 0.1;
+    }
 
     shieldMesh.visible = shieldActive;
     if (shieldActive) {
@@ -670,6 +841,7 @@ export function createSupercarMesh(options: {
     setWingStyle,
     setBodyStyle,
     setFlag,
+    setDriverCharacter,
     animateEffects,
     dispose: () => {
       strutGeo.dispose();

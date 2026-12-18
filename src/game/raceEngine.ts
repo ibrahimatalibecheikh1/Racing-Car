@@ -4,12 +4,15 @@ import {
   ONLINE_MAX_TRACK_LENGTH,
   ROAD_HALF_WIDTH,
   TRACK_LENGTH,
+  getRoadZoneAt,
   sampleTrackAt,
+  type RoadZoneType,
   type TrackSample,
 } from './trackMath';
 import {
   DEFAULT_PROFILE,
   TIME_TRIAL_CHALLENGES,
+  computeRaceExpEarned,
   getCarPerformanceStats,
   getLevelDifficultyConfig,
   getStarsForPosition,
@@ -24,17 +27,21 @@ import type {
 
 export type GamePhase = 'loading' | 'title' | 'playing' | 'paused' | 'gameover';
 
+export type ObstacleVariant = 'barrier' | 'rock' | 'barrel' | 'tires';
+
 export type TrackItemKind =
   | 'obstacle'
   | 'coin'
   | 'nitro_pad'
   | 'speed_pad'
   | 'shield_pickup'
-  | 'bomb_crate';
+  | 'bomb_crate'
+  | 'volant';
 
 export interface TrackItem {
   id: number;
   kind: TrackItemKind;
+  obstacleVariant?: ObstacleVariant;
   s: number;
   laneX: number;
   collected: boolean;
@@ -44,6 +51,7 @@ export interface BombProjectile {
   id: number;
   active: boolean;
   ownerIsPlayer: boolean;
+  isDouble?: boolean;
   s: number;
   laneX: number;
   speedMps: number;
@@ -76,6 +84,12 @@ export interface RacerState {
   shieldTimer: number;
   speedBoostTimer: number;
   stunTimer: number;
+  flightTimer: number;
+  altitudeY: number;
+  explodedTimer: number;
+  respawnProtectionTimer: number;
+  recentBombHits: number;
+  recentBombWindowTimer: number;
 }
 
 export interface RaceEvent {
@@ -94,7 +108,9 @@ export interface RaceEvent {
     | 'bomb_launch'
     | 'bomb_hit_remote'
     | 'bomb_pickup'
+    | 'flight_start'
     | 'explosion'
+    | 'respawn'
     | 'countdown_tick'
     | 'countdown_go';
   x: number;
@@ -102,6 +118,7 @@ export interface RaceEvent {
   laneX: number;
   intensity: number; // 0..1
   targetId?: string;
+  isDouble?: boolean;
 }
 
 export interface RaceSnapshot {
@@ -122,6 +139,7 @@ export interface RaceSnapshot {
   coinsCollected: number;
   rewardCoins: number;
   rewardDiamonds: number;
+  expEarned: number;
   bombsHit: number;
   isNewBest: boolean;
   bestTimeMs: number | null;
@@ -134,6 +152,7 @@ export interface RaceInput {
   boostHeld: boolean;
   brakeHeld: boolean;
   fireBombJustPressed?: boolean;
+  fireDoubleBombJustPressed?: boolean;
   steerSensitivity?: number;
 }
 
@@ -170,9 +189,12 @@ export interface RaceWorldState {
   bombCooldown: number;
   bombsHit: number;
   coinsCollected: number;
+  flightUsedInRace: boolean;
+  currentRoadZone: RoadZoneType;
   playerTopSpeedBonusMps: number;
   playerAccelMultiplier: number;
   playerReliabilityFactor: number;
+  playerProfileSnapshot: PlayerProfile;
 }
 
 export const MPS_TO_KMH = 3.6;
@@ -226,6 +248,19 @@ function mulberry32(seed: number) {
   };
 }
 
+function pickObstacleVariant(zone: RoadZoneType, roll: number): ObstacleVariant {
+  if (zone === 'dirt_dune') {
+    return roll < 0.45 ? 'rock' : roll < 0.78 ? 'barrel' : 'barrier';
+  }
+  if (zone === 'laterite') {
+    return roll < 0.4 ? 'barrel' : roll < 0.75 ? 'rock' : 'tires';
+  }
+  if (zone === 'coastal') {
+    return roll < 0.48 ? 'tires' : roll < 0.8 ? 'barrier' : 'barrel';
+  }
+  return roll < 0.5 ? 'barrier' : roll < 0.82 ? 'tires' : 'barrel';
+}
+
 function generateTrackItems(seed: number, mode: GameMode, level: number): TrackItem[] {
   const rand = mulberry32(seed + level * 1013);
   const diff = getLevelDifficultyConfig(level);
@@ -236,14 +271,29 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
   const stepMeters = Math.max(34, 48 - Math.floor((level - 1) * 0.8));
   const maxItemS = mode === 'online' ? ONLINE_MAX_TRACK_LENGTH - 150 : TRACK_LENGTH - 110;
 
+  // Very rare winged "Volant" pickup: max 1 per race (placed once mid-race when not timetrial)
+  const volantSpawnS =
+    mode !== 'timetrial' && rand() < 0.85
+      ? 1450 + Math.floor(rand() * 2100)
+      : -1;
+  let volantPlaced = false;
+
   for (let s = 68; s < maxItemS; s += stepMeters) {
     const laneIdx = Math.floor(rand() * lanes.length);
     const laneX = lanes[laneIdx];
     const roll = rand();
+    const zone = getRoadZoneAt(s);
+
+    if (!volantPlaced && volantSpawnS > 0 && s >= volantSpawnS) {
+      volantPlaced = true;
+      items.push({ id: nextId++, kind: 'volant', s, laneX, collected: false });
+      continue;
+    }
 
     if (roll < diff.obstacleRatio) {
-      // Fixed intact barrier + clean alternate lane pickup
-      items.push({ id: nextId++, kind: 'obstacle', s, laneX, collected: false });
+      // Fixed intact obstacle (varied by road zone) + clean alternate lane pickup
+      const obstacleVariant = pickObstacleVariant(zone, rand());
+      items.push({ id: nextId++, kind: 'obstacle', obstacleVariant, s, laneX, collected: false });
       const altLane = lanes[(laneIdx + 1 + Math.floor(rand() * 2)) % lanes.length];
       items.push({ id: nextId++, kind: 'coin', s: s + 7, laneX: altLane, collected: false });
     } else if (roll < diff.obstacleRatio + 0.16) {
@@ -301,7 +351,9 @@ export function createInitialRaceState(
     mode === 'timetrial'
       ? options.challengeId ?? TIME_TRIAL_CHALLENGES[0].id
       : null;
-  const stats = getCarPerformanceStats(profile);
+
+  // Enforce 100% equal baseline specs in online mode regardless of profile equipment/upgrades
+  const stats = getCarPerformanceStats(profile, mode);
   const maxNitro = stats.maxNitroCapacity;
 
   let playerRacer: RacerState;
@@ -320,13 +372,14 @@ export function createInitialRaceState(
       colorHex: localSummary?.appearance.colorHex ?? profile.carColorHex,
       accentHex: localSummary?.appearance.accentHex ?? profile.accentColorHex,
       flagId: localSummary?.appearance.flagId ?? profile.flagId,
-      s: localSummary?.s ?? 22,
+      // All online racers start on the exact same starting line s=22
+      s: 22,
       laneX: localSummary?.laneX ?? 0,
       speedMps: initialCountdownSec > 0 ? 0 : 140 / MPS_TO_KMH,
       lateralVel: 0,
       steerAngle: 0,
       bodyRoll: 0,
-      baseTargetSpeedMps: (242 + stats.topSpeedBonusKmh) / MPS_TO_KMH,
+      baseTargetSpeedMps: 244 / MPS_TO_KMH,
       aiStyle: 'steady',
       aiLaneTarget: 0,
       aiLaneTimer: 0,
@@ -338,6 +391,12 @@ export function createInitialRaceState(
       shieldTimer: 0,
       speedBoostTimer: 0,
       stunTimer: 0,
+      flightTimer: 0,
+      altitudeY: 0,
+      explodedTimer: 0,
+      respawnProtectionTimer: 0,
+      recentBombHits: 0,
+      recentBombWindowTimer: 0,
     };
 
     rivals = roster
@@ -350,13 +409,13 @@ export function createInitialRaceState(
         colorHex: p.appearance.colorHex,
         accentHex: p.appearance.accentHex,
         flagId: p.appearance.flagId,
-        s: p.s,
+        s: 22,
         laneX: p.laneX,
         speedMps: p.speedMps,
         lateralVel: 0,
         steerAngle: p.steerAngle,
         bodyRoll: p.bodyRoll,
-        baseTargetSpeedMps: 242 / MPS_TO_KMH,
+        baseTargetSpeedMps: 244 / MPS_TO_KMH,
         aiStyle: 'steady',
         aiLaneTarget: p.laneX,
         aiLaneTimer: 0,
@@ -368,6 +427,12 @@ export function createInitialRaceState(
         shieldTimer: p.shieldActive ? 1.0 : 0,
         speedBoostTimer: p.speedBoostActive || p.isBoosting ? 1.0 : 0,
         stunTimer: p.stunned ? 1.0 : 0,
+        flightTimer: p.flying ? 1.0 : 0,
+        altitudeY: p.flying ? 3.4 : 0,
+        explodedTimer: p.exploded ? 4.0 : 0,
+        respawnProtectionTimer: 0,
+        recentBombHits: 0,
+        recentBombWindowTimer: 0,
       }));
   } else {
     playerRacer = {
@@ -383,7 +448,7 @@ export function createInitialRaceState(
       lateralVel: 0,
       steerAngle: 0,
       bodyRoll: 0,
-      baseTargetSpeedMps: (242 + stats.topSpeedBonusKmh) / MPS_TO_KMH,
+      baseTargetSpeedMps: (244 + stats.topSpeedBonusKmh) / MPS_TO_KMH,
       aiStyle: 'steady',
       aiLaneTarget: 0,
       aiLaneTimer: 0,
@@ -395,6 +460,12 @@ export function createInitialRaceState(
       shieldTimer: 0,
       speedBoostTimer: 0,
       stunTimer: 0,
+      flightTimer: 0,
+      altitudeY: 0,
+      explodedTimer: 0,
+      respawnProtectionTimer: 0,
+      recentBombHits: 0,
+      recentBombWindowTimer: 0,
     };
 
     rivals =
@@ -427,6 +498,12 @@ export function createInitialRaceState(
               shieldTimer: 0,
               speedBoostTimer: 0,
               stunTimer: 0,
+              flightTimer: 0,
+              altitudeY: 0,
+              explodedTimer: 0,
+              respawnProtectionTimer: 0,
+              recentBombHits: 0,
+              recentBombWindowTimer: 0,
             };
           });
   }
@@ -462,10 +539,11 @@ export function createInitialRaceState(
     finishSnapshot: null,
     events: [],
     trackItems: generateTrackItems(seed, mode, level),
-    bombs: Array.from({ length: 12 }, (_, i) => ({
+    bombs: Array.from({ length: 16 }, (_, i) => ({
       id: i,
       active: false,
       ownerIsPlayer: true,
+      isDouble: false,
       s: 0,
       laneX: 0,
       speedMps: 0,
@@ -476,9 +554,12 @@ export function createInitialRaceState(
     bombCooldown: 0,
     bombsHit: 0,
     coinsCollected: 0,
+    flightUsedInRace: false,
+    currentRoadZone: getRoadZoneAt(playerRacer.s),
     playerTopSpeedBonusMps: stats.topSpeedBonusKmh / MPS_TO_KMH,
     playerAccelMultiplier: stats.accelMultiplier,
     playerReliabilityFactor: stats.reliabilityFactor,
+    playerProfileSnapshot: profile,
   };
 }
 
@@ -548,6 +629,36 @@ export function stepRaceSimulation(
     if (r.shieldTimer > 0) r.shieldTimer = Math.max(0, r.shieldTimer - dt);
     if (r.speedBoostTimer > 0) r.speedBoostTimer = Math.max(0, r.speedBoostTimer - dt);
     if (r.stunTimer > 0) r.stunTimer = Math.max(0, r.stunTimer - dt);
+    if (r.flightTimer > 0) r.flightTimer = Math.max(0, r.flightTimer - dt);
+    if (r.respawnProtectionTimer > 0) {
+      r.respawnProtectionTimer = Math.max(0, r.respawnProtectionTimer - dt);
+    }
+    if (r.recentBombWindowTimer > 0) {
+      r.recentBombWindowTimer = Math.max(0, r.recentBombWindowTimer - dt);
+      if (r.recentBombWindowTimer === 0) {
+        r.recentBombHits = 0;
+      }
+    }
+
+    const targetAlt = r.flightTimer > 0 ? 3.6 : 0;
+    r.altitudeY += (targetAlt - r.altitudeY) * (1 - Math.exp(-5 * dt));
+
+    if (r.explodedTimer > 0) {
+      r.explodedTimer = Math.max(0, r.explodedTimer - dt);
+      r.speedMps = 0;
+      r.lateralVel = 0;
+      if (r.explodedTimer === 0) {
+        r.speedMps = 36;
+        r.respawnProtectionTimer = 1.6;
+        state.events.push({
+          type: 'respawn',
+          x: 0,
+          s: r.s,
+          laneX: r.laneX,
+          intensity: 0.9,
+        });
+      }
+    }
   }
 
   if (state.countdownSec > 0) {
@@ -601,6 +712,7 @@ export function stepRaceSimulation(
   }
 
   const player = state.racers[state.playerIndex];
+  state.currentRoadZone = getRoadZoneAt(player.s);
   sampleTrackAt(player.s, _scratchSample);
   const trackCurv = _scratchSample.curvature;
 
@@ -618,238 +730,293 @@ export function stepRaceSimulation(
   }
   state.isDrafting = drafting;
 
-  // Bomb launch action
-  if (
-    input.fireBombJustPressed &&
-    state.bombsAmmo > 0 &&
-    state.bombCooldown <= 0 &&
-    state.mode !== 'timetrial'
-  ) {
-    const slot = state.bombs.find((b) => !b.active);
-    if (slot) {
-      state.bombsAmmo -= 1;
-      state.bombCooldown = 0.45;
-      slot.active = true;
-      slot.ownerIsPlayer = true;
-      slot.s = player.s + 3.2;
-      slot.laneX = player.laneX;
-      slot.speedMps = Math.max(player.speedMps + 44, 102);
-      slot.life = 3.2;
-      state.events.push({
-        type: 'bomb_launch',
-        x: 0,
-        s: slot.s,
-        laneX: slot.laneX,
-        intensity: 1,
-      });
+  // Bomb launch actions (Single Bomb or Double Bomb)
+  if (player.explodedTimer <= 0 && state.bombCooldown <= 0 && state.mode !== 'timetrial') {
+    if (input.fireDoubleBombJustPressed && state.bombsAmmo >= 2) {
+      const inactive = state.bombs.filter((b) => !b.active);
+      if (inactive.length >= 2) {
+        state.bombsAmmo -= 2;
+        state.bombCooldown = 0.55;
+        const offsets = [-0.65, 0.65];
+        for (let k = 0; k < 2; k++) {
+          const slot = inactive[k];
+          slot.active = true;
+          slot.ownerIsPlayer = true;
+          slot.isDouble = true;
+          slot.s = player.s + 3.2;
+          slot.laneX = Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, player.laneX + offsets[k]));
+          slot.speedMps = Math.max(player.speedMps + 48, 108);
+          slot.life = 3.2;
+        }
+        state.events.push({
+          type: 'bomb_launch',
+          x: 0,
+          s: player.s + 3.2,
+          laneX: player.laneX,
+          intensity: 1,
+          isDouble: true,
+        });
+      }
+    } else if (input.fireBombJustPressed && state.bombsAmmo >= 1) {
+      const slot = state.bombs.find((b) => !b.active);
+      if (slot) {
+        state.bombsAmmo -= 1;
+        state.bombCooldown = 0.45;
+        slot.active = true;
+        slot.ownerIsPlayer = true;
+        slot.isDouble = false;
+        slot.s = player.s + 3.2;
+        slot.laneX = player.laneX;
+        slot.speedMps = Math.max(player.speedMps + 44, 102);
+        slot.life = 3.2;
+        state.events.push({
+          type: 'bomb_launch',
+          x: 0,
+          s: slot.s,
+          laneX: slot.laneX,
+          intensity: 1,
+          isDouble: false,
+        });
+      }
     }
   }
 
-  // Nitro boost logic
-  const canStartBoost = state.isBoosting ? state.nitro > 0.5 : state.nitro >= 10;
-  const wantsBoost = input.boostHeld && !input.brakeHeld && canStartBoost;
-  if (wantsBoost && !state.isBoosting) {
-    state.events.push({
-      type: 'nitro_start',
-      x: 0,
-      s: player.s,
-      laneX: player.laneX,
-      intensity: 1,
-    });
-  }
-  state.isBoosting = wantsBoost;
-
-  if (state.isBoosting) {
-    state.nitro = Math.max(0, state.nitro - 25 * dt);
-  } else {
-    const baseRegen = 6.5;
-    const draftBonus = drafting ? 18.0 : 0;
-    state.nitro = Math.min(state.maxNitro, state.nitro + (baseRegen + draftBonus) * dt);
-  }
-
-  // Forward longitudinal dynamics for player (with upgrades & speed pad turbo)
+  // Forward speed, steering, boost & items (suspended cleanly during 4s explosion recovery)
   const boostMaxMps = 318 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
   const superPadMaxMps = 345 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
   const normalMaxMps = (drafting ? 260 : 244) / MPS_TO_KMH + state.playerTopSpeedBonusMps;
-  const minBrakeMps = 95 / MPS_TO_KMH;
 
-  let targetSpeedMps = normalMaxMps;
-  let accelRate = 1.45 * state.playerAccelMultiplier;
-  if (input.brakeHeld) {
-    targetSpeedMps = minBrakeMps;
-    accelRate = 3.4;
-  } else if (player.speedBoostTimer > 0) {
-    targetSpeedMps = superPadMaxMps;
-    accelRate = 4.2 * state.playerAccelMultiplier;
-  } else if (state.isBoosting) {
-    targetSpeedMps = boostMaxMps;
-    accelRate = 3.1 * state.playerAccelMultiplier;
-  } else if (player.speedMps < 52) {
-    accelRate = 1.95 * state.playerAccelMultiplier;
-  }
-
-  const cornerDrag = Math.abs(trackCurv) * player.speedMps * 0.45;
-  player.speedMps += (targetSpeedMps - cornerDrag - player.speedMps) * (1 - Math.exp(-accelRate * dt));
-  player.speedMps = Math.max(18, player.speedMps);
-
-  const kmh = player.speedMps * MPS_TO_KMH;
-  if (kmh > state.topSpeedKmh) {
-    state.topSpeedKmh = kmh;
-  }
-
-  // Steering dynamics
-  let desiredSteer = Math.max(-1, Math.min(1, input.steerAxis));
-  if (input.sliderTargetNormalized !== null) {
-    const targetLaneX = Math.max(-1, Math.min(1, input.sliderTargetNormalized)) * MAX_LANE_X;
-    const laneDiff = targetLaneX - player.laneX;
-    desiredSteer = Math.max(-1, Math.min(1, laneDiff * 0.48));
-  }
-
-  const steerSpeed = 11.2 * (input.steerSensitivity ?? 1);
-  const centrifugalPush = -trackCurv * player.speedMps * 0.55;
-  const targetLatVel = desiredSteer * steerSpeed + centrifugalPush;
-  player.lateralVel += (targetLatVel - player.lateralVel) * (1 - Math.exp(-11 * dt));
-  player.laneX += player.lateralVel * dt;
-  player.s += player.speedMps * dt;
-
-  const targetVisualSteer = desiredSteer * 0.38;
-  player.steerAngle += (targetVisualSteer - player.steerAngle) * (1 - Math.exp(-14 * dt));
-  const targetRoll = -desiredSteer * 0.085 - trackCurv * 14;
-  player.bodyRoll += (targetRoll - player.bodyRoll) * (1 - Math.exp(-10 * dt));
-
-  // Player guardrail collision
-  if (Math.abs(player.laneX) > MAX_LANE_X) {
-    const sign = Math.sign(player.laneX);
-    player.laneX = sign * MAX_LANE_X;
-    if (Math.abs(player.lateralVel) > 1.8 && player.scrapeCooldown <= 0) {
-      player.speedMps *= 0.96;
-      player.lateralVel = -sign * 2.2;
-      player.scrapeCooldown = 0.22;
-      state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.35);
+  if (player.explodedTimer > 0) {
+    state.isBoosting = false;
+    player.speedMps = 0;
+    player.lateralVel = 0;
+  } else {
+    // Nitro boost logic
+    const canStartBoost = state.isBoosting ? state.nitro > 0.5 : state.nitro >= 10;
+    const wantsBoost = input.boostHeld && !input.brakeHeld && canStartBoost;
+    if (wantsBoost && !state.isBoosting) {
       state.events.push({
-        type: 'spark',
-        x: sign,
+        type: 'nitro_start',
+        x: 0,
         s: player.s,
-        laneX: sign * ROAD_HALF_WIDTH,
-        intensity: 0.75,
+        laneX: player.laneX,
+        intensity: 1,
       });
-    } else {
-      player.lateralVel = 0;
     }
-  }
+    state.isBoosting = wantsBoost;
 
-  // Track items interaction: FIXED intact obstacles + collectable coins, nitro, speeds, shields, bombs
-  for (let i = 0; i < state.trackItems.length; i++) {
-    const item = state.trackItems[i];
-    if (item.kind !== 'obstacle' && item.collected) continue;
+    if (state.isBoosting) {
+      state.nitro = Math.max(0, state.nitro - 25 * dt);
+    } else {
+      const baseRegen = 6.5;
+      const draftBonus = drafting ? 18.0 : 0;
+      state.nitro = Math.min(state.maxNitro, state.nitro + (baseRegen + draftBonus) * dt);
+    }
 
-    const ds = Math.abs(player.s - item.s);
-    const dl = Math.abs(player.laneX - item.laneX);
+    const minBrakeMps = 95 / MPS_TO_KMH;
+    const flightBonusMps = player.flightTimer > 0 ? 45 / MPS_TO_KMH : 0;
 
-    if (item.kind === 'obstacle') {
-      // Obstacles remain FIXED and INTACT (never set item.collected = true!)
-      if (ds < 2.2 && dl < 1.55 && player.obstacleHitCooldown <= 0) {
-        player.obstacleHitCooldown = 0.45;
+    let targetSpeedMps = normalMaxMps + flightBonusMps;
+    let accelRate = 1.45 * state.playerAccelMultiplier;
+    if (input.brakeHeld) {
+      targetSpeedMps = minBrakeMps;
+      accelRate = 3.4;
+    } else if (player.flightTimer > 0) {
+      targetSpeedMps = superPadMaxMps + flightBonusMps * 0.5;
+      accelRate = 4.6 * state.playerAccelMultiplier;
+    } else if (player.speedBoostTimer > 0) {
+      targetSpeedMps = superPadMaxMps;
+      accelRate = 4.2 * state.playerAccelMultiplier;
+    } else if (state.isBoosting) {
+      targetSpeedMps = boostMaxMps;
+      accelRate = 3.1 * state.playerAccelMultiplier;
+    } else if (player.speedMps < 52) {
+      accelRate = 1.95 * state.playerAccelMultiplier;
+    }
 
-        // Lateral deflection around the solid fixed barrier so player passes cleanly without erasing the obstacle
-        const dodgeDir =
-          player.laneX === item.laneX
-            ? item.laneX > 0
-              ? -1
-              : 1
-            : Math.sign(player.laneX - item.laneX);
-        player.laneX = Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, item.laneX + dodgeDir * 1.68));
-        player.lateralVel = dodgeDir * 4.5;
+    const cornerDrag =
+      player.flightTimer > 0 ? 0 : Math.abs(trackCurv) * player.speedMps * 0.45;
+    player.speedMps +=
+      (targetSpeedMps - cornerDrag - player.speedMps) * (1 - Math.exp(-accelRate * dt));
+    player.speedMps = Math.max(18, player.speedMps);
 
-        if (player.shieldTimer > 0) {
-          // Shield absorbs impact with zero speed loss!
-          player.shieldTimer = 0;
-          player.hitFlashTimer = 0.14;
-          state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.25);
+    const kmh = player.speedMps * MPS_TO_KMH;
+    if (kmh > state.topSpeedKmh) {
+      state.topSpeedKmh = kmh;
+    }
+
+    // Steering dynamics
+    let desiredSteer = Math.max(-1, Math.min(1, input.steerAxis));
+    if (input.sliderTargetNormalized !== null) {
+      const targetLaneX = Math.max(-1, Math.min(1, input.sliderTargetNormalized)) * MAX_LANE_X;
+      const laneDiff = targetLaneX - player.laneX;
+      desiredSteer = Math.max(-1, Math.min(1, laneDiff * 0.48));
+    }
+
+    const steerSpeed = 11.2 * (input.steerSensitivity ?? 1);
+    const centrifugalPush =
+      player.flightTimer > 0 ? 0 : -trackCurv * player.speedMps * 0.55;
+    const targetLatVel = desiredSteer * steerSpeed + centrifugalPush;
+    player.lateralVel += (targetLatVel - player.lateralVel) * (1 - Math.exp(-11 * dt));
+    player.laneX += player.lateralVel * dt;
+    player.s += player.speedMps * dt;
+
+    const targetVisualSteer = desiredSteer * 0.38;
+    player.steerAngle += (targetVisualSteer - player.steerAngle) * (1 - Math.exp(-14 * dt));
+    const targetRoll = -desiredSteer * 0.085 - (player.flightTimer > 0 ? 0 : trackCurv * 14);
+    player.bodyRoll += (targetRoll - player.bodyRoll) * (1 - Math.exp(-10 * dt));
+
+    // Player guardrail collision
+    if (Math.abs(player.laneX) > MAX_LANE_X) {
+      const sign = Math.sign(player.laneX);
+      player.laneX = sign * MAX_LANE_X;
+      if (Math.abs(player.lateralVel) > 1.8 && player.scrapeCooldown <= 0) {
+        player.speedMps *= 0.96;
+        player.lateralVel = -sign * 2.2;
+        player.scrapeCooldown = 0.22;
+        state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.35);
+        state.events.push({
+          type: 'spark',
+          x: sign,
+          s: player.s,
+          laneX: sign * ROAD_HALF_WIDTH,
+          intensity: 0.75,
+        });
+      } else {
+        player.lateralVel = 0;
+      }
+    }
+
+    // Track items interaction: FIXED intact obstacles + collectable coins, nitro, speeds, shields, bombs, rare volant
+    for (let i = 0; i < state.trackItems.length; i++) {
+      const item = state.trackItems[i];
+      if (item.kind !== 'obstacle' && item.collected) continue;
+
+      const ds = Math.abs(player.s - item.s);
+      const dl = Math.abs(player.laneX - item.laneX);
+
+      if (item.kind === 'obstacle') {
+        if (player.altitudeY > 1.2 || player.flightTimer > 0 || player.respawnProtectionTimer > 0) {
+          continue;
+        }
+        // Obstacles remain FIXED and INTACT (never set item.collected = true!)
+        if (ds < 2.2 && dl < 1.55 && player.obstacleHitCooldown <= 0) {
+          player.obstacleHitCooldown = 0.45;
+
+          const dodgeDir =
+            player.laneX === item.laneX
+              ? item.laneX > 0
+                ? -1
+                : 1
+              : Math.sign(player.laneX - item.laneX);
+          player.laneX = Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, item.laneX + dodgeDir * 1.68));
+          player.lateralVel = dodgeDir * 4.5;
+
+          if (player.shieldTimer > 0) {
+            player.shieldTimer = 0;
+            player.hitFlashTimer = 0.14;
+            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.25);
+            state.events.push({
+              type: 'shield_block',
+              x: 0,
+              s: item.s,
+              laneX: item.laneX,
+              intensity: 0.9,
+            });
+          } else {
+            const retention = 0.56 + state.playerReliabilityFactor * 0.18;
+            player.speedMps = Math.max(24, player.speedMps * retention);
+            player.hitFlashTimer = 0.16;
+            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.65);
+            state.hitstopTimer = 0.045;
+            state.events.push({
+              type: 'bump',
+              x: 0,
+              s: item.s,
+              laneX: item.laneX,
+              intensity: 0.95,
+            });
+          }
+        }
+      } else if (item.kind === 'volant') {
+        if (ds < 2.8 && dl < 1.8 && !state.flightUsedInRace) {
+          item.collected = true;
+          state.flightUsedInRace = true;
+          player.flightTimer = 5.5;
+          player.speedBoostTimer = Math.max(player.speedBoostTimer, 3.0);
           state.events.push({
-            type: 'shield_block',
+            type: 'flight_start',
+            x: 0,
+            s: item.s,
+            laneX: item.laneX,
+            intensity: 1,
+          });
+        }
+      } else if (item.kind === 'coin') {
+        if (ds < 2.4 && dl < 1.65) {
+          item.collected = true;
+          state.coinsCollected += 15;
+          state.events.push({
+            type: 'coin',
+            x: 0,
+            s: item.s,
+            laneX: item.laneX,
+            intensity: 0.7,
+          });
+        }
+      } else if (item.kind === 'nitro_pad') {
+        if (ds < 2.8 && dl < 1.75) {
+          item.collected = true;
+          state.nitro = Math.min(state.maxNitro, state.nitro + 32);
+          player.speedMps = Math.min(boostMaxMps, player.speedMps + 6.5);
+          state.events.push({
+            type: 'nitro_pickup',
             x: 0,
             s: item.s,
             laneX: item.laneX,
             intensity: 0.9,
           });
-        } else {
-          // Higher car reliability softens speed penalty on impact
-          const retention = 0.56 + state.playerReliabilityFactor * 0.18;
-          player.speedMps = Math.max(24, player.speedMps * retention);
-          player.hitFlashTimer = 0.16;
-          state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.65);
-          state.hitstopTimer = 0.045;
+        }
+      } else if (item.kind === 'speed_pad') {
+        if (ds < 2.8 && dl < 1.75) {
+          item.collected = true;
+          player.speedBoostTimer = 2.4;
+          player.speedMps = Math.min(
+            superPadMaxMps,
+            Math.max(player.speedMps + 13, normalMaxMps * 1.12)
+          );
           state.events.push({
-            type: 'bump',
+            type: 'speed_pickup',
             x: 0,
             s: item.s,
             laneX: item.laneX,
-            intensity: 0.95,
+            intensity: 1,
           });
         }
-      }
-    } else if (item.kind === 'coin') {
-      if (ds < 2.4 && dl < 1.65) {
-        item.collected = true;
-        state.coinsCollected += 15;
-        state.events.push({
-          type: 'coin',
-          x: 0,
-          s: item.s,
-          laneX: item.laneX,
-          intensity: 0.7,
-        });
-      }
-    } else if (item.kind === 'nitro_pad') {
-      if (ds < 2.8 && dl < 1.75) {
-        item.collected = true;
-        state.nitro = Math.min(state.maxNitro, state.nitro + 32);
-        player.speedMps = Math.min(boostMaxMps, player.speedMps + 6.5);
-        state.events.push({
-          type: 'nitro_pickup',
-          x: 0,
-          s: item.s,
-          laneX: item.laneX,
-          intensity: 0.9,
-        });
-      }
-    } else if (item.kind === 'speed_pad') {
-      if (ds < 2.8 && dl < 1.75) {
-        item.collected = true;
-        player.speedBoostTimer = 2.4;
-        player.speedMps = Math.min(superPadMaxMps, Math.max(player.speedMps + 13, normalMaxMps * 1.12));
-        state.events.push({
-          type: 'speed_pickup',
-          x: 0,
-          s: item.s,
-          laneX: item.laneX,
-          intensity: 1,
-        });
-      }
-    } else if (item.kind === 'shield_pickup') {
-      if (ds < 2.4 && dl < 1.65) {
-        item.collected = true;
-        player.shieldTimer = 7.5;
-        state.events.push({
-          type: 'shield_pickup',
-          x: 0,
-          s: item.s,
-          laneX: item.laneX,
-          intensity: 0.9,
-        });
-      }
-    } else if (item.kind === 'bomb_crate') {
-      if (ds < 2.4 && dl < 1.65) {
-        item.collected = true;
-        state.bombsAmmo = Math.min(state.maxBombs, state.bombsAmmo + 1);
-        state.events.push({
-          type: 'bomb_pickup',
-          x: 0,
-          s: item.s,
-          laneX: item.laneX,
-          intensity: 0.8,
-        });
+      } else if (item.kind === 'shield_pickup') {
+        if (ds < 2.4 && dl < 1.65) {
+          item.collected = true;
+          player.shieldTimer = 7.5;
+          state.events.push({
+            type: 'shield_pickup',
+            x: 0,
+            s: item.s,
+            laneX: item.laneX,
+            intensity: 0.9,
+          });
+        }
+      } else if (item.kind === 'bomb_crate') {
+        if (ds < 2.4 && dl < 1.65) {
+          item.collected = true;
+          state.bombsAmmo = Math.min(state.maxBombs, state.bombsAmmo + 1);
+          state.events.push({
+            type: 'bomb_pickup',
+            x: 0,
+            s: item.s,
+            laneX: item.laneX,
+            intensity: 0.8,
+          });
+        }
       }
     }
   }
@@ -859,6 +1026,11 @@ export function stepRaceSimulation(
     if (i === state.playerIndex) continue;
     const rival = state.racers[i];
     sampleTrackAt(rival.s, _scratchSample);
+
+    if (rival.explodedTimer > 0) {
+      rival.speedMps = 0;
+      continue;
+    }
 
     if (rival.isRemoteHuman) {
       rival.s += rival.speedMps * dt;
@@ -882,13 +1054,12 @@ export function stepRaceSimulation(
             rival.rivalBombsAmmo -= 1;
             slot.active = true;
             slot.ownerIsPlayer = false;
+            slot.isDouble = false;
             slot.laneX = rival.laneX;
             if (nearPlayerBehind) {
-              // Rival behind launches a bomb forward
               slot.s = rival.s + 3.2;
               slot.speedMps = Math.max(rival.speedMps + 34, 92);
             } else {
-              // Rival ahead drops/launches a hazard bomb backward toward trailing lanes
               slot.s = rival.s - 3.2;
               slot.speedMps = Math.max(18, rival.speedMps * 0.42);
             }
@@ -1005,6 +1176,7 @@ export function stepRaceSimulation(
       for (let i = 0; i < state.racers.length; i++) {
         if (i === state.playerIndex) continue;
         const r = state.racers[i];
+        if (r.explodedTimer > 0 || r.altitudeY > 1.2) continue;
         const ds = r.s - bomb.s;
         if (ds > -1 && ds < nearestDist && Math.abs(r.laneX - bomb.laneX) < 3.2) {
           nearestDist = ds;
@@ -1019,6 +1191,7 @@ export function stepRaceSimulation(
       for (let i = 0; i < state.racers.length; i++) {
         if (i === state.playerIndex) continue;
         const r = state.racers[i];
+        if (r.altitudeY > 1.2 || r.explodedTimer > 0 || r.respawnProtectionTimer > 0) continue;
         if (Math.abs(bomb.s - r.s) < 3.4 && Math.abs(bomb.laneX - r.laneX) < 1.95) {
           bomb.active = false;
           if (r.shieldTimer > 0) {
@@ -1032,17 +1205,29 @@ export function stepRaceSimulation(
               intensity: 0.85,
             });
           } else {
-            r.stunTimer = 1.85;
-            r.hitFlashTimer = 0.22;
-            r.speedMps = Math.max(26, r.speedMps * 0.5);
+            const triggersExplosion = Boolean(bomb.isDouble) || r.recentBombHits >= 1;
+            if (triggersExplosion) {
+              r.explodedTimer = 4.0;
+              r.speedMps = 0;
+              r.recentBombHits = 0;
+              r.recentBombWindowTimer = 0;
+              r.hitFlashTimer = 0.28;
+            } else {
+              r.stunTimer = 1.85;
+              r.recentBombHits = 1;
+              r.recentBombWindowTimer = 4.0;
+              r.hitFlashTimer = 0.22;
+              r.speedMps = Math.max(26, r.speedMps * 0.5);
+            }
             state.bombsHit += 1;
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.3);
+            state.cameraTrauma = Math.min(1, state.cameraTrauma + (triggersExplosion ? 0.55 : 0.3));
             state.events.push({
               type: 'explosion',
               x: 0,
               s: r.s,
               laneX: r.laneX,
               intensity: 1,
+              isDouble: triggersExplosion,
             });
             if (r.isRemoteHuman) {
               state.events.push({
@@ -1052,6 +1237,7 @@ export function stepRaceSimulation(
                 laneX: r.laneX,
                 intensity: 1,
                 targetId: r.id,
+                isDouble: triggersExplosion,
               });
             }
           }
@@ -1060,12 +1246,18 @@ export function stepRaceSimulation(
       }
     } else {
       // Rival bomb targeting lane near player
-      if (Math.abs(player.s - bomb.s) < 38) {
+      if (Math.abs(player.s - bomb.s) < 38 && player.explodedTimer <= 0 && player.altitudeY <= 1.2) {
         bomb.laneX += (player.laneX - bomb.laneX) * (1 - Math.exp(-2.2 * dt));
       }
       bomb.s += bomb.speedMps * dt;
 
-      if (Math.abs(bomb.s - player.s) < 2.9 && Math.abs(bomb.laneX - player.laneX) < 1.75) {
+      if (
+        player.altitudeY <= 1.2 &&
+        player.explodedTimer <= 0 &&
+        player.respawnProtectionTimer <= 0 &&
+        Math.abs(bomb.s - player.s) < 2.9 &&
+        Math.abs(bomb.laneX - player.laneX) < 1.75
+      ) {
         bomb.active = false;
         if (player.shieldTimer > 0) {
           player.shieldTimer = 0;
@@ -1079,28 +1271,53 @@ export function stepRaceSimulation(
             intensity: 0.95,
           });
         } else {
-          const retention = 0.58 + state.playerReliabilityFactor * 0.18;
-          player.speedMps = Math.max(24, player.speedMps * retention);
-          player.hitFlashTimer = 0.24;
-          state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.72);
-          state.hitstopTimer = 0.045;
+          const triggersExplosion = Boolean(bomb.isDouble) || player.recentBombHits >= 1;
+          if (triggersExplosion) {
+            player.explodedTimer = 4.0;
+            player.speedMps = 0;
+            player.recentBombHits = 0;
+            player.recentBombWindowTimer = 0;
+            player.hitFlashTimer = 0.3;
+            state.cameraTrauma = 1.0;
+            state.hitstopTimer = 0.06;
+          } else {
+            const retention = 0.58 + state.playerReliabilityFactor * 0.18;
+            player.speedMps = Math.max(24, player.speedMps * retention);
+            player.recentBombHits = 1;
+            player.recentBombWindowTimer = 4.0;
+            player.hitFlashTimer = 0.24;
+            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.72);
+            state.hitstopTimer = 0.045;
+          }
           state.events.push({
             type: 'explosion',
             x: 0,
             s: player.s,
             laneX: player.laneX,
             intensity: 1,
+            isDouble: triggersExplosion,
           });
         }
       }
     }
   }
 
-  // Car-to-car collisions
+  // Car-to-car collisions (skipped if either car is airborne or recovering from explosion)
   for (let i = 0; i < state.racers.length; i++) {
     for (let j = i + 1; j < state.racers.length; j++) {
       const a = state.racers[i];
       const b = state.racers[j];
+      if (
+        a.altitudeY > 1.2 ||
+        b.altitudeY > 1.2 ||
+        a.explodedTimer > 0 ||
+        b.explodedTimer > 0 ||
+        a.respawnProtectionTimer > 0 ||
+        b.respawnProtectionTimer > 0
+      ) {
+        continue;
+      }
+
       const ds = a.s - b.s;
       const dl = a.laneX - b.laneX;
       const minS = CAR_HALF_LENGTH * 2;
@@ -1214,7 +1431,6 @@ export function stepRaceSimulation(
         rewardCoins += 150;
       }
     } else {
-      // 1st -> 3 stars, 2nd -> 2 stars, 3rd -> 1 star (all pass). 4th+ -> lost (replay).
       levelPassed = state.playerPosition <= 3;
       const basePlaceCoins = Math.max(120, (9 - state.playerPosition) * 75);
       rewardCoins += Math.round(basePlaceCoins * diff.coinMultiplier);
@@ -1224,6 +1440,11 @@ export function stepRaceSimulation(
     }
 
     const starsEarned = getStarsForPosition(state.playerPosition, state.mode, challengePassed);
+    const expEarned = computeRaceExpEarned(
+      state.playerPosition,
+      state.mode,
+      state.playerProfileSnapshot
+    );
 
     state.finishSnapshot = {
       mode: state.mode,
@@ -1243,6 +1464,7 @@ export function stepRaceSimulation(
       coinsCollected: state.coinsCollected,
       rewardCoins,
       rewardDiamonds,
+      expEarned,
       bombsHit: state.bombsHit,
       isNewBest,
       bestTimeMs: nextBest,
@@ -1275,7 +1497,6 @@ export function syncOnlineRemoteRacers(
     const racer = state.racers.find((r) => r.id === remote.id);
     if (!racer) continue;
 
-    // Smoothly reconcile s/laneX while preventing big backward snaps
     const ds = remote.s - racer.s;
     if (Math.abs(ds) > 18) {
       racer.s = remote.s;
@@ -1287,8 +1508,11 @@ export function syncOnlineRemoteRacers(
     racer.steerAngle = remote.steerAngle;
     racer.bodyRoll = remote.bodyRoll;
     racer.shieldTimer = remote.shieldActive ? Math.max(racer.shieldTimer, 0.8) : 0;
-    racer.speedBoostTimer = remote.speedBoostActive || remote.isBoosting ? Math.max(racer.speedBoostTimer, 0.4) : 0;
+    racer.speedBoostTimer =
+      remote.speedBoostActive || remote.isBoosting ? Math.max(racer.speedBoostTimer, 0.4) : 0;
     racer.stunTimer = remote.stunned ? Math.max(racer.stunTimer, 0.8) : 0;
+    racer.explodedTimer = remote.exploded ? Math.max(racer.explodedTimer, 1.2) : 0;
+    racer.flightTimer = remote.flying ? Math.max(racer.flightTimer, 1.2) : 0;
   }
 
   const newPos = computePlayerPosition(state.racers, state.playerIndex);
@@ -1300,15 +1524,32 @@ export function spawnRemoteOnlineBomb(
   fromPlayerId: string,
   s: number,
   laneX: number,
-  speedMps: number
+  speedMps: number,
+  isDouble = false
 ): void {
   if (state.mode !== 'online') return;
   const player = state.racers[state.playerIndex];
   if (fromPlayerId === player.id) return;
+  if (isDouble) {
+    const inactive = state.bombs.filter((b) => !b.active);
+    const offsets = [-0.65, 0.65];
+    for (let k = 0; k < Math.min(2, inactive.length); k++) {
+      const slot = inactive[k];
+      slot.active = true;
+      slot.ownerIsPlayer = false;
+      slot.isDouble = true;
+      slot.s = s;
+      slot.laneX = Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, laneX + offsets[k]));
+      slot.speedMps = speedMps;
+      slot.life = 3.2;
+    }
+    return;
+  }
   const slot = state.bombs.find((b) => !b.active);
   if (!slot) return;
   slot.active = true;
   slot.ownerIsPlayer = false;
+  slot.isDouble = false;
   slot.s = s;
   slot.laneX = laneX;
   slot.speedMps = speedMps;
@@ -1318,11 +1559,15 @@ export function spawnRemoteOnlineBomb(
 export function applyRemoteBombStruck(
   state: RaceWorldState,
   _fromPlayerId: string,
-  targetPlayerId: string
+  targetPlayerId: string,
+  isDouble = false
 ): boolean {
   if (state.mode !== 'online') return false;
   const player = state.racers[state.playerIndex];
   if (targetPlayerId !== player.id) return false;
+  if (player.altitudeY > 1.2 || player.explodedTimer > 0 || player.respawnProtectionTimer > 0) {
+    return false;
+  }
 
   if (player.shieldTimer > 0) {
     player.shieldTimer = 0;
@@ -1331,12 +1576,25 @@ export function applyRemoteBombStruck(
     return false;
   }
 
-  const retention = 0.6 + state.playerReliabilityFactor * 0.16;
-  player.speedMps = Math.max(24, player.speedMps * retention);
-  player.hitFlashTimer = 0.24;
-  player.stunTimer = 1.4;
-  state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.72);
-  state.hitstopTimer = 0.045;
+  const triggersExplosion = isDouble || player.recentBombHits >= 1;
+  if (triggersExplosion) {
+    player.explodedTimer = 4.0;
+    player.speedMps = 0;
+    player.recentBombHits = 0;
+    player.recentBombWindowTimer = 0;
+    player.hitFlashTimer = 0.3;
+    state.cameraTrauma = 1.0;
+    state.hitstopTimer = 0.06;
+  } else {
+    const retention = 0.6 + state.playerReliabilityFactor * 0.16;
+    player.speedMps = Math.max(24, player.speedMps * retention);
+    player.hitFlashTimer = 0.24;
+    player.stunTimer = 1.4;
+    player.recentBombHits = 1;
+    player.recentBombWindowTimer = 4.0;
+    state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.72);
+    state.hitstopTimer = 0.045;
+  }
   return true;
 }
 
@@ -1357,6 +1615,7 @@ export function finalizeOnlineRaceState(
 
   const rewardCoins = state.coinsCollected + Math.max(160, (totalRacers - position + 2) * 140);
   const rewardDiamonds = position === 1 ? 8 : position === 2 ? 4 : position === 3 ? 2 : 1;
+  const expEarned = computeRaceExpEarned(position, 'online', state.playerProfileSnapshot);
 
   const snap: RaceSnapshot = {
     mode: 'online',
@@ -1376,6 +1635,7 @@ export function finalizeOnlineRaceState(
     coinsCollected: state.coinsCollected,
     rewardCoins,
     rewardDiamonds,
+    expEarned,
     bombsHit: state.bombsHit,
     isNewBest: false,
     bestTimeMs: state.bestTimeMs,

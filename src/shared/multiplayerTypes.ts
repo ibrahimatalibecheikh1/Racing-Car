@@ -9,6 +9,7 @@ export type RoomPhase = 'lobby' | 'racing' | 'finished';
 export interface OnlinePlayerAppearance {
   username: string;
   carId: string;
+  characterId?: string | null;
   colorHex: number;
   accentHex: number;
   rimStyle: 'chrome' | 'matte' | 'gold' | 'cyan';
@@ -31,6 +32,8 @@ export interface OnlinePlayerSummary {
   shieldActive: boolean;
   speedBoostActive: boolean;
   stunned: boolean;
+  exploded?: boolean;
+  flying?: boolean;
   bombsHit: number;
   connected: boolean;
 }
@@ -99,6 +102,8 @@ export type ClientToServerMessage =
       shieldActive: boolean;
       speedBoostActive: boolean;
       stunned: boolean;
+      exploded?: boolean;
+      flying?: boolean;
       topSpeedKmh: number;
     }
   | {
@@ -106,10 +111,12 @@ export type ClientToServerMessage =
       s: number;
       laneX: number;
       speedMps: number;
+      isDouble?: boolean;
     }
   | {
       type: 'race:bomb_hit';
       targetPlayerId: string;
+      isDouble?: boolean;
     };
 
 export type ServerToClientMessage =
@@ -144,11 +151,13 @@ export type ServerToClientMessage =
       s: number;
       laneX: number;
       speedMps: number;
+      isDouble?: boolean;
     }
   | {
       type: 'race:bomb_struck';
       fromPlayerId: string;
       targetPlayerId: string;
+      isDouble?: boolean;
     }
   | {
       type: 'room:race_finished';

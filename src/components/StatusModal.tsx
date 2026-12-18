@@ -319,9 +319,9 @@ export function StatusModal({
                 </div>
               </div>
 
-              {/* Earned Currencies Summary */}
+              {/* Earned Currencies & EXP Summary */}
               <div className="mt-2 flex items-center justify-between px-3 py-2 rounded-lg bg-[#131d32] border border-white/10 text-xs">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
                   <span className="font-black text-amber-300 tabular-nums">
                     +{snapshot.rewardCoins} Pièces
                   </span>
@@ -330,6 +330,12 @@ export function StatusModal({
                       +{snapshot.rewardDiamonds} Diam.
                     </span>
                   )}
+                  <span
+                    data-testid="status-exp-earned"
+                    className="font-black text-emerald-300 tabular-nums"
+                  >
+                    +{snapshot.expEarned} EXP
+                  </span>
                 </div>
                 {snapshot.bombsHit > 0 && (
                   <span className="font-bold text-orange-300 tabular-nums">

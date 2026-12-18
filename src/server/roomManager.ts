@@ -26,6 +26,8 @@ export interface InternalPlayerRecord {
   shieldActive: boolean;
   speedBoostActive: boolean;
   stunned: boolean;
+  exploded: boolean;
+  flying: boolean;
   topSpeedKmh: number;
   bombsHit: number;
   connected: boolean;
@@ -74,6 +76,7 @@ export function sanitizeAppearance(raw: Partial<OnlinePlayerAppearance> | null |
   return {
     username: cleanStr(raw?.username, 16, 'PILOTE_2027'),
     carId: typeof raw?.carId === 'string' ? raw.carId.slice(0, 24) : 'veloce-gt',
+    characterId: typeof raw?.characterId === 'string' ? raw.characterId.slice(0, 24) : null,
     colorHex: safeColor(raw?.colorHex, 0xb80e2a),
     accentHex: safeColor(raw?.accentHex, 0x111827),
     rimStyle: rimRaw as OnlinePlayerAppearance['rimStyle'],
@@ -104,10 +107,10 @@ export class RoomManager {
   }
 
   private getStartGridPos(slotIndex: number): { s: number; laneX: number } {
-    const laneSlots = [-3.0, 3.0, -1.2, 1.2, 0.0];
-    const rowOffsets = [22, 22, 14, 14, 6];
+    // Same starting line for all online players, spaced cleanly side-by-side
+    const laneSlots = [-4.2, -2.1, 0.0, 2.1, 4.2];
     return {
-      s: rowOffsets[slotIndex % rowOffsets.length],
+      s: 22,
       laneX: laneSlots[slotIndex % laneSlots.length],
     };
   }
@@ -136,6 +139,8 @@ export class RoomManager {
       shieldActive: p.shieldActive,
       speedBoostActive: p.speedBoostActive,
       stunned: p.stunned,
+      exploded: p.exploded,
+      flying: p.flying,
       bombsHit: p.bombsHit,
       connected: p.connected,
     }));
@@ -201,6 +206,8 @@ export class RoomManager {
           shieldActive: false,
           speedBoostActive: false,
           stunned: false,
+          exploded: false,
+          flying: false,
           topSpeedKmh: 0,
           bombsHit: 0,
           connected: true,
@@ -266,6 +273,8 @@ export class RoomManager {
       shieldActive: false,
       speedBoostActive: false,
       stunned: false,
+      exploded: false,
+      flying: false,
       topSpeedKmh: 0,
       bombsHit: 0,
       connected: true,
@@ -365,6 +374,8 @@ export class RoomManager {
       p.shieldActive = false;
       p.speedBoostActive = false;
       p.stunned = false;
+      p.exploded = false;
+      p.flying = false;
       p.topSpeedKmh = 0;
       p.bombsHit = 0;
     });
@@ -392,6 +403,8 @@ export class RoomManager {
       p.shieldActive = false;
       p.speedBoostActive = false;
       p.stunned = false;
+      p.exploded = false;
+      p.flying = false;
       p.bombsHit = 0;
     });
     return { ok: true, room };
@@ -409,6 +422,8 @@ export class RoomManager {
       shieldActive: unknown;
       speedBoostActive: unknown;
       stunned: unknown;
+      exploded?: unknown;
+      flying?: unknown;
       topSpeedKmh: unknown;
     }
   ): InternalRoom | undefined {
@@ -426,6 +441,8 @@ export class RoomManager {
     player.shieldActive = Boolean(telemetry.shieldActive);
     player.speedBoostActive = Boolean(telemetry.speedBoostActive);
     player.stunned = Boolean(telemetry.stunned);
+    player.exploded = Boolean(telemetry.exploded);
+    player.flying = Boolean(telemetry.flying);
     player.topSpeedKmh = Math.max(player.topSpeedKmh, clampFinite(telemetry.topSpeedKmh, 0, 450, 0));
     return room;
   }

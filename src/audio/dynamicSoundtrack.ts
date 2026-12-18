@@ -76,22 +76,22 @@ export class DynamicSoundtrackEngine {
       this.sfxGain.gain.value = this.sfxVolume * 0.65;
       this.sfxGain.connect(this.masterGain);
 
-      // Continuous supercar engine synth
+      // Continuous smooth supercar engine synth
       this.engineFilter = this.ctx.createBiquadFilter();
       this.engineFilter.type = 'lowpass';
-      this.engineFilter.frequency.value = 260;
-      this.engineFilter.Q.value = 2.5;
+      this.engineFilter.frequency.value = 180;
+      this.engineFilter.Q.value = 0.85;
 
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.value = 0;
 
       this.engineOsc1 = this.ctx.createOscillator();
-      this.engineOsc1.type = 'sawtooth';
-      this.engineOsc1.frequency.value = 65;
+      this.engineOsc1.type = 'sine';
+      this.engineOsc1.frequency.value = 56;
 
       this.engineOsc2 = this.ctx.createOscillator();
       this.engineOsc2.type = 'triangle';
-      this.engineOsc2.frequency.value = 130;
+      this.engineOsc2.frequency.value = 112;
 
       this.engineOsc1.connect(this.engineFilter);
       this.engineOsc2.connect(this.engineFilter);
@@ -117,22 +117,22 @@ export class DynamicSoundtrackEngine {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
 
-    // 1. Engine RPM simulation with 6-speed gear shifts
+    // 1. Gentle engine purr simulation with smooth 6-speed gear shifts
     if (this.engineGain && this.engineOsc1 && this.engineOsc2 && this.engineFilter) {
-      if (phase === 'playing' && this.sfxVolume > 0.01) {
+      if (phase === 'playing' && this.sfxVolume > 0.01 && speedKmh >= 5) {
         const gearSpan = 48;
         const speedInGear = (speedKmh % gearSpan) / gearSpan;
-        const gearRatio = 0.55 + speedInGear * 0.85 + (isBoosting ? 0.25 : 0);
-        const baseFreq = 48 + gearRatio * 74 + (speedKmh / 320) * 38;
+        const gearRatio = 0.52 + speedInGear * 0.72 + (isBoosting ? 0.18 : 0);
+        const baseFreq = 44 + gearRatio * 48 + (speedKmh / 340) * 26;
 
-        this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.04);
-        this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.99, now, 0.04);
+        this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.06);
+        this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.5, now, 0.06);
         this.engineFilter.frequency.setTargetAtTime(
-          isBoosting ? 1150 : 320 + (speedKmh / 300) * 580,
+          isBoosting ? 460 : 160 + (speedKmh / 320) * 240,
           now,
-          0.05
+          0.07
         );
-        this.engineGain.gain.setTargetAtTime(isBoosting ? 0.14 : 0.095, now, 0.05);
+        this.engineGain.gain.setTargetAtTime(isBoosting ? 0.068 : 0.045, now, 0.06);
       } else {
         this.engineGain.gain.setTargetAtTime(0, now, 0.06);
       }
@@ -472,6 +472,25 @@ export class DynamicSoundtrackEngine {
     osc.start(now);
     osc.stop(now + 0.4);
     this.triggerNoiseBurst(0.26, 480, 0.28, this.sfxGain);
+  }
+
+  public playFlightStart(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [440, 554.37, 659.25, 880].forEach((freq, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const t0 = now + idx * 0.06;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.14, t0);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.28);
+    });
   }
 
   public playCountdownBeep(isGo: boolean): void {

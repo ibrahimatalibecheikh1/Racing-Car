@@ -20,10 +20,19 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const server = http.createServer(app);
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: {
+          server,
+          path: '/vite-hmr',
+        },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -35,11 +44,26 @@ async function startServer() {
     });
   }
 
-  const server = http.createServer(app);
   const wss = new WebSocketServer({
-    server,
-    path: '/ws',
+    noServer: true,
     maxPayload: 16 * 1024,
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    } else if (IS_PROD) {
+      socket.destroy();
+    }
   });
 
   const roomManager = new RoomManager();
@@ -183,6 +207,7 @@ async function startServer() {
             typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-6.5, Math.min(6.5, msg.laneX)) : 0;
           const spdVal =
             typeof msg.speedMps === 'number' && Number.isFinite(msg.speedMps) ? Math.max(20, Math.min(180, msg.speedMps)) : 100;
+          const isDouble = Boolean(msg.isDouble);
           broadcastRoom(
             room.code,
             () => ({
@@ -191,6 +216,7 @@ async function startServer() {
               s: sVal,
               laneX: laneVal,
               speedMps: spdVal,
+              isDouble,
             }),
             clientId
           );
@@ -201,10 +227,12 @@ async function startServer() {
           if (typeof msg.targetPlayerId !== 'string') return;
           const room = roomManager.recordBombHit(clientId, msg.targetPlayerId);
           if (!room) return;
+          const isDouble = Boolean(msg.isDouble);
           broadcastRoom(room.code, () => ({
             type: 'race:bomb_struck',
             fromPlayerId: clientId,
             targetPlayerId: msg.targetPlayerId,
+            isDouble,
           }));
           break;
         }

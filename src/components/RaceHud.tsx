@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Pause, Volume2, VolumeX, Settings, Bomb, Shield, Zap } from 'lucide-react';
+import { Pause, Volume2, VolumeX, Settings, Bomb, Shield, Zap, Flame, Feather } from 'lucide-react';
 import type { SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
 
@@ -10,11 +10,15 @@ export interface HudDomRefs {
   speedText: HTMLSpanElement | null;
   coinsText: HTMLSpanElement | null;
   bombsText: HTMLSpanElement | null;
+  zoneLabelText: HTMLSpanElement | null;
   nitroBarFill: HTMLDivElement | null;
   progressDot: HTMLDivElement | null;
   draftBanner: HTMLDivElement | null;
   shieldBanner: HTMLDivElement | null;
   speedBanner: HTMLDivElement | null;
+  flightBanner: HTMLDivElement | null;
+  explosionOverlay: HTMLDivElement | null;
+  explosionTimerText: HTMLSpanElement | null;
   countdownOverlay: HTMLDivElement | null;
   countdownText: HTMLSpanElement | null;
   sliderThumb: HTMLDivElement | null;
@@ -34,6 +38,7 @@ interface RaceHudProps {
   onSliderInput: (normalized: number | null) => void;
   onBoostChange: (active: boolean) => void;
   onFireBomb: () => void;
+  onFireDoubleBomb: () => void;
 }
 
 export function RaceHud({
@@ -49,6 +54,7 @@ export function RaceHud({
   onSliderInput,
   onBoostChange,
   onFireBomb,
+  onFireDoubleBomb,
 }: RaceHudProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -181,6 +187,18 @@ export function RaceHud({
             </span>
           </div>
 
+          <div className="px-2 py-0.5 rounded bg-[#0c1526]/85 border border-cyan-400/35 max-w-[146px]">
+            <span
+              ref={(el) => {
+                hudRefs.current.zoneLabelText = el;
+              }}
+              data-testid="hud-road-zone"
+              className="block truncate text-[9px] font-extrabold uppercase tracking-wider text-cyan-200"
+            >
+              Autoroute Asphalt
+            </span>
+          </div>
+
           <div className="flex items-center gap-1 pointer-events-auto">
             <button
               type="button"
@@ -277,6 +295,38 @@ export function RaceHud({
 
         <div
           ref={(el) => {
+            hudRefs.current.explosionOverlay = el;
+          }}
+          data-testid="explosion-respawn-overlay"
+          className="hidden pointer-events-none select-none flex flex-col items-center gap-1 px-4 py-2.5 rounded-xl bg-rose-950/92 border border-orange-400/80 shadow-[0_0_24px_rgba(249,115,22,0.55)]"
+        >
+          <div className="flex items-center gap-1.5 text-sm font-black italic uppercase tracking-widest text-orange-300">
+            <Flame className="w-4 h-4 text-orange-400" />
+            <span>EXPLOSION !</span>
+          </div>
+          <span
+            ref={(el) => {
+              hudRefs.current.explosionTimerText = el;
+            }}
+            className="text-xs font-extrabold uppercase tracking-wider text-white tabular-nums"
+          >
+            Reprise dans 4s
+          </span>
+        </div>
+
+        <div
+          ref={(el) => {
+            hudRefs.current.flightBanner = el;
+          }}
+          data-testid="flight-banner"
+          className="hidden flex items-center gap-1.5 px-3 py-0.5 rounded bg-sky-500/90 border border-amber-200 text-[10px] font-black tracking-widest uppercase text-slate-950 shadow"
+        >
+          <Feather className="w-3 h-3" />
+          <span>ENVOL · VOLANT</span>
+        </div>
+
+        <div
+          ref={(el) => {
             hudRefs.current.shieldBanner = el;
           }}
           className="hidden flex items-center gap-1.5 px-3 py-0.5 rounded bg-emerald-600/85 border border-emerald-300/80 text-[10px] font-extrabold tracking-widest uppercase text-white shadow"
@@ -308,29 +358,45 @@ export function RaceHud({
         <div className="w-full flex items-center justify-end gap-2 px-1">
           <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
             {mode !== 'timetrial' && (
-              <button
-                type="button"
-                tabIndex={-1}
-                data-testid="fire-bomb-btn"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onFireBomb();
-                }}
-                aria-label="Lancer une bombe"
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-orange-500/95 hover:bg-orange-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
-              >
-                <Bomb className="w-3.5 h-3.5" />
-                <span>BOMBE</span>
-                <span
-                  ref={(el) => {
-                    hudRefs.current.bombsText = el;
+              <>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="fire-double-bomb-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onFireDoubleBomb();
                   }}
-                  data-testid="hud-bombs"
-                  className="tabular-nums font-black"
+                  aria-label="Lancer une double bombe"
+                  className="flex items-center gap-1 px-2 py-1 rounded bg-rose-600/95 hover:bg-rose-500 active:scale-95 text-white border border-amber-300/60 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
                 >
-                  3
-                </span>
-              </button>
+                  <Flame className="w-3 h-3 text-amber-300" />
+                  <span>2x BOMBE</span>
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="fire-bomb-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onFireBomb();
+                  }}
+                  aria-label="Lancer une bombe"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-orange-500/95 hover:bg-orange-400 active:scale-95 text-slate-950 font-black italic text-[10px] tracking-wider uppercase shadow-md cursor-pointer"
+                >
+                  <Bomb className="w-3.5 h-3.5" />
+                  <span>BOMBE</span>
+                  <span
+                    ref={(el) => {
+                      hudRefs.current.bombsText = el;
+                    }}
+                    data-testid="hud-bombs"
+                    className="tabular-nums font-black"
+                  >
+                    3
+                  </span>
+                </button>
+              </>
             )}
 
             <button

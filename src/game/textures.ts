@@ -3,6 +3,9 @@ import { getFlagSpec } from './profile';
 
 export interface ProceduralTextures {
   asphaltMap: THREE.CanvasTexture;
+  dirtRoadMap: THREE.CanvasTexture;
+  lateriteRoadMap: THREE.CanvasTexture;
+  coastalRoadMap: THREE.CanvasTexture;
   asphaltRoughness: THREE.CanvasTexture;
   curbMap: THREE.CanvasTexture;
   chevronMap: THREE.CanvasTexture;
@@ -168,6 +171,103 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   asphaltMap.wrapT = THREE.RepeatWrapping;
   asphaltMap.anisotropy = maxAnisotropy;
 
+  // 1B. Sahara Dirt & Sand Dune Road Albedo
+  const dirtCanvas = document.createElement('canvas');
+  dirtCanvas.width = 512;
+  dirtCanvas.height = 512;
+  const dctx = dirtCanvas.getContext('2d')!;
+  dctx.fillStyle = '#c59252';
+  dctx.fillRect(0, 0, 512, 512);
+  const dirtGrad = dctx.createLinearGradient(0, 0, 512, 0);
+  dirtGrad.addColorStop(0, '#9d6a32');
+  dirtGrad.addColorStop(0.14, '#bd8a4c');
+  dirtGrad.addColorStop(0.32, '#8b5c2b');
+  dirtGrad.addColorStop(0.5, '#cf9d5d');
+  dirtGrad.addColorStop(0.68, '#8b5c2b');
+  dirtGrad.addColorStop(0.86, '#bd8a4c');
+  dirtGrad.addColorStop(1, '#9d6a32');
+  dctx.fillStyle = dirtGrad;
+  dctx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 32) {
+    dctx.fillStyle = 'rgba(255, 226, 172, 0.14)';
+    dctx.fillRect(0, y, 512, 8);
+  }
+  for (let i = 0; i < 6000; i++) {
+    const x = (i * 89) % 512;
+    const y = (i * 149) % 512;
+    dctx.fillStyle = i % 3 === 0 ? 'rgba(254, 240, 199, 0.25)' : 'rgba(92, 58, 22, 0.22)';
+    dctx.fillRect(x, y, 3, 2);
+  }
+  dctx.fillStyle = '#fde68a';
+  dctx.fillRect(18, 0, 6, 512);
+  dctx.fillRect(488, 0, 6, 512);
+  const dirtRoadMap = new THREE.CanvasTexture(dirtCanvas);
+  dirtRoadMap.colorSpace = THREE.SRGBColorSpace;
+  dirtRoadMap.wrapS = THREE.ClampToEdgeWrapping;
+  dirtRoadMap.wrapT = THREE.RepeatWrapping;
+  dirtRoadMap.anisotropy = maxAnisotropy;
+
+  // 1C. Sahel Red Laterite Pista Albedo
+  const latCanvas = document.createElement('canvas');
+  latCanvas.width = 512;
+  latCanvas.height = 512;
+  const lctx = latCanvas.getContext('2d')!;
+  lctx.fillStyle = '#9c4328';
+  lctx.fillRect(0, 0, 512, 512);
+  const latGrad = lctx.createLinearGradient(0, 0, 512, 0);
+  latGrad.addColorStop(0, '#722c19');
+  latGrad.addColorStop(0.24, '#8b3720');
+  latGrad.addColorStop(0.5, '#b25335');
+  latGrad.addColorStop(0.76, '#8b3720');
+  latGrad.addColorStop(1, '#722c19');
+  lctx.fillStyle = latGrad;
+  lctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 6500; i++) {
+    const x = (i * 67) % 512;
+    const y = (i * 131) % 512;
+    lctx.fillStyle = i % 2 === 0 ? 'rgba(255, 196, 160, 0.16)' : 'rgba(62, 19, 10, 0.24)';
+    lctx.fillRect(x, y, 2, 2);
+  }
+  lctx.fillStyle = '#f8fafc';
+  lctx.fillRect(20, 0, 7, 512);
+  lctx.fillRect(485, 0, 7, 512);
+  lctx.fillStyle = '#fbbf24';
+  lctx.fillRect(252, 0, 8, 175);
+  lctx.fillRect(252, 256, 8, 175);
+  const lateriteRoadMap = new THREE.CanvasTexture(latCanvas);
+  lateriteRoadMap.colorSpace = THREE.SRGBColorSpace;
+  lateriteRoadMap.wrapS = THREE.ClampToEdgeWrapping;
+  lateriteRoadMap.wrapT = THREE.RepeatWrapping;
+  lateriteRoadMap.anisotropy = maxAnisotropy;
+
+  // 1D. Atlantic Coastal Highway Albedo
+  const coastCanvas = document.createElement('canvas');
+  coastCanvas.width = 512;
+  coastCanvas.height = 512;
+  const cctx2 = coastCanvas.getContext('2d')!;
+  cctx2.fillStyle = '#1e293b';
+  cctx2.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 4500; i++) {
+    const x = (i * 79) % 512;
+    const y = (i * 113) % 512;
+    const v = 30 + ((i * 23) % 28);
+    cctx2.fillStyle = `rgb(${v},${v + 12},${v + 28})`;
+    cctx2.fillRect(x, y, 2, 2);
+  }
+  cctx2.fillStyle = '#38bdf8';
+  cctx2.fillRect(22, 0, 8, 512);
+  cctx2.fillRect(482, 0, 8, 512);
+  cctx2.fillStyle = '#f8fafc';
+  cctx2.fillRect(170, 0, 6, 175);
+  cctx2.fillRect(170, 256, 6, 175);
+  cctx2.fillRect(336, 0, 6, 175);
+  cctx2.fillRect(336, 256, 6, 175);
+  const coastalRoadMap = new THREE.CanvasTexture(coastCanvas);
+  coastalRoadMap.colorSpace = THREE.SRGBColorSpace;
+  coastalRoadMap.wrapS = THREE.ClampToEdgeWrapping;
+  coastalRoadMap.wrapT = THREE.RepeatWrapping;
+  coastalRoadMap.anisotropy = maxAnisotropy;
+
   // Roughness map (linear)
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = 256;
@@ -211,12 +311,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const chCtx = chevCanvas.getContext('2d')!;
   chCtx.fillStyle = '#1e2430';
   chCtx.fillRect(0, 0, 256, 128);
-  // Metallic horizontal rail ribs
   chCtx.fillStyle = '#334155';
   chCtx.fillRect(0, 0, 256, 14);
   chCtx.fillRect(0, 114, 256, 14);
 
-  // Glowing yellow/amber chevrons
   chCtx.fillStyle = '#fbbf24';
   for (let x = 16; x < 256; x += 64) {
     chCtx.beginPath();
@@ -235,7 +333,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   chevronMap.wrapT = THREE.ClampToEdgeWrapping;
   chevronMap.anisotropy = maxAnisotropy;
 
-  // 4. Skyscraper Glass Facade + Emissive Windows (High-density metropolitan curtain wall)
+  // 4. Skyscraper Glass Facade + Emissive Windows
   const bCanvas = document.createElement('canvas');
   bCanvas.width = 512;
   bCanvas.height = 1024;
@@ -256,32 +354,26 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       const y = row * 16 + 3;
       const seed = (row * 17 + col * 31 + (row % 5) * 7) % 23;
       if (seed < 4) {
-        // Warm sunset reflection / amber interior
         bctx.fillStyle = '#e09f67';
         bectx.fillStyle = '#9c562c';
       } else if (seed < 8) {
-        // Cool cyan-blue lit office floor
         bctx.fillStyle = '#4cc3f7';
         bectx.fillStyle = '#1d678c';
       } else if (seed < 11) {
-        // Soft twilight glass reflection
         bctx.fillStyle = '#334e70';
         bectx.fillStyle = '#132238';
       } else {
-        // Dark architectural glass
         bctx.fillStyle = '#1a273d';
         bectx.fillStyle = '#05080f';
       }
       bctx.fillRect(x, y, 22, 9);
       bectx.fillRect(x, y, 22, 9);
     }
-    // Subtle horizontal spandrel floor band every 4 floors
     if (row % 4 === 0) {
       bctx.fillStyle = '#0a101d';
       bctx.fillRect(0, row * 16, 512, 3);
     }
   }
-  // Vertical neon cyan / amber architectural edge strips
   bectx.fillStyle = '#38bdf8';
   bectx.fillRect(3, 0, 5, 1024);
   bectx.fillRect(504, 0, 5, 1024);
@@ -342,12 +434,12 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   skyCanvas.height = 512;
   const skCtx = skyCanvas.getContext('2d')!;
   const skyGrad = skCtx.createLinearGradient(0, 0, 0, 512);
-  skyGrad.addColorStop(0.0, '#121c38'); // deep twilight zenith
-  skyGrad.addColorStop(0.28, '#283d6b'); // indigo dusk
-  skyGrad.addColorStop(0.46, '#6e4e6e'); // warm mauve transition
-  skyGrad.addColorStop(0.58, '#d97a54'); // golden peach sunset
-  skyGrad.addColorStop(0.68, '#ffbe6b'); // sun glow horizon
-  skyGrad.addColorStop(0.82, '#2d2538'); // below-horizon shadow
+  skyGrad.addColorStop(0.0, '#121c38');
+  skyGrad.addColorStop(0.28, '#283d6b');
+  skyGrad.addColorStop(0.46, '#6e4e6e');
+  skyGrad.addColorStop(0.58, '#d97a54');
+  skyGrad.addColorStop(0.68, '#ffbe6b');
+  skyGrad.addColorStop(0.82, '#2d2538');
   skyGrad.addColorStop(1.0, '#0f1420');
   skCtx.fillStyle = skyGrad;
   skCtx.fillRect(0, 0, 32, 512);
@@ -417,7 +509,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
 
-    // Diagonal racing stripes
     ctx.fillStyle = cfg.accent;
     ctx.globalAlpha = 0.22;
     ctx.beginPath();
@@ -429,12 +520,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     ctx.fill();
     ctx.globalAlpha = 1;
 
-    // Outer frame
     ctx.strokeStyle = cfg.accent;
     ctx.lineWidth = 10;
     ctx.strokeRect(8, 8, 496, 240);
 
-    // Top tag bar
     ctx.fillStyle = cfg.accent;
     ctx.fillRect(36, 28, 250, 32);
     ctx.fillStyle = '#090d16';
@@ -443,13 +532,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     ctx.textBaseline = 'middle';
     ctx.fillText(cfg.tag, 48, 44);
 
-    // Main title
     ctx.fillStyle = '#ffffff';
     ctx.font = 'italic 900 44px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(cfg.title, 256, 134);
 
-    // Subtitle
     ctx.fillStyle = cfg.accent;
     ctx.font = '800 22px sans-serif';
     ctx.fillText(cfg.sub, 256, 198);
@@ -460,7 +547,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return tex;
   });
 
-  // 9. Roadside Country Flag Textures (Senegal first, plus Ivory Coast, Morocco, Mali, Kenya, South Africa, Egypt, France)
+  // 9. Roadside Country Flag Textures
   const roadFlagIds = ['sn', 'ci', 'ma', 'ml', 'ke', 'za', 'eg', 'fr'];
   const roadFlagMaps = roadFlagIds.map((id) => {
     const fc = document.createElement('canvas');
@@ -476,6 +563,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   return {
     asphaltMap,
+    dirtRoadMap,
+    lateriteRoadMap,
+    coastalRoadMap,
     asphaltRoughness,
     curbMap,
     chevronMap,
@@ -488,6 +578,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     roadFlagMaps,
     dispose: () => {
       asphaltMap.dispose();
+      dirtRoadMap.dispose();
+      lateriteRoadMap.dispose();
+      coastalRoadMap.dispose();
       asphaltRoughness.dispose();
       curbMap.dispose();
       chevronMap.dispose();

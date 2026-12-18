@@ -16,6 +16,8 @@ import {
 import {
   TIME_TRIAL_CHALLENGES,
   buyOrEquipCar,
+  buyOrEquipCharacter,
+  computeDriverLevelFromExp,
   getTerrainForLevel,
   getTotalStars,
   isTerrainUnlocked,
@@ -35,7 +37,7 @@ import {
   saveSettings,
   type GameSettings,
 } from './game/settings';
-import { TRACK_LENGTH } from './game/trackMath';
+import { TRACK_LENGTH, getRoadZoneLabel } from './game/trackMath';
 import { createSkywayScene, type SkywaySceneController } from './game/skywayScene';
 import { DynamicSoundtrackEngine } from './audio/dynamicSoundtrack';
 import { IntroSplash } from './components/IntroSplash';
@@ -46,6 +48,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnlineRaceClient, profileToAppearance } from './network/onlineClient';
 import type { RoomDurationMinutes, RoomStatePayload } from './shared/multiplayerTypes';
+import { WifiOff, Home } from 'lucide-react';
 
 const BEST_TIME_STORAGE_KEY = 'racing_car_2027_best_ms';
 
@@ -87,6 +90,7 @@ export default function App() {
   const sliderTargetRef = useRef<number | null>(null);
   const touchBoostRef = useRef<boolean>(false);
   const bombJustPressedRef = useRef<boolean>(false);
+  const doubleBombJustPressedRef = useRef<boolean>(false);
 
   const hudRefs = useRef<HudDomRefs>({
     positionText: null,
@@ -95,11 +99,15 @@ export default function App() {
     speedText: null,
     coinsText: null,
     bombsText: null,
+    zoneLabelText: null,
     nitroBarFill: null,
     progressDot: null,
     draftBanner: null,
     shieldBanner: null,
     speedBanner: null,
+    flightBanner: null,
+    explosionOverlay: null,
+    explosionTimerText: null,
     countdownOverlay: null,
     countdownText: null,
     sliderThumb: null,
@@ -121,9 +129,15 @@ export default function App() {
   const [profile, setProfile] = useState<PlayerProfile>(initialProfile);
 
   const onlineClientRef = useRef<OnlineRaceClient | null>(null);
+  const [navigatorOnline, setNavigatorOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [internetLostModal, setInternetLostModal] = useState<boolean>(false);
   const [onlineConnected, setOnlineConnected] = useState(false);
   const [onlineClientId, setOnlineClientId] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<RoomStatePayload | null>(null);
+  const onlineRoomRef = useRef<RoomStatePayload | null>(null);
+  onlineRoomRef.current = onlineRoom;
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [showOnlineHub, setShowOnlineHub] = useState(false);
   const showOnlineHubRef = useRef(false);
@@ -205,6 +219,7 @@ export default function App() {
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       bombJustPressedRef.current = false;
+      doubleBombJustPressedRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: modeToRun,
@@ -233,12 +248,17 @@ export default function App() {
 
   const startOnlineRaceFromServer = useCallback(
     (room: RoomStatePayload) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setInternetLostModal(true);
+        return;
+      }
       const localId = onlineClientRef.current?.clientId ?? undefined;
       setActiveMode('online');
       setActiveLevel(1);
       activeHubTabRef.current = 'race';
       setActiveHubTab('race');
       setShowOnlineHub(false);
+      setInternetLostModal(false);
       sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
       soundRef.current?.ensureStarted();
@@ -246,6 +266,7 @@ export default function App() {
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       bombJustPressedRef.current = false;
+      doubleBombJustPressedRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: 'online',
@@ -282,6 +303,29 @@ export default function App() {
   const startOnlineRaceFromServerRef = useRef(startOnlineRaceFromServer);
   startOnlineRaceFromServerRef.current = startOnlineRaceFromServer;
 
+  const triggerInternetDisconnectStop = useCallback(() => {
+    const inOnlineRace =
+      gameStateRef.current.mode === 'online' &&
+      (gameStateRef.current.phase === 'playing' || gameStateRef.current.phase === 'paused');
+    const inActiveRoom = showOnlineHubRef.current && onlineRoomRef.current !== null;
+    if (!inOnlineRace && !inActiveRoom) return;
+
+    keysHeldRef.current.clear();
+    sliderTargetRef.current = null;
+    touchBoostRef.current = false;
+    bombJustPressedRef.current = false;
+    doubleBombJustPressedRef.current = false;
+
+    if (inOnlineRace) {
+      gameStateRef.current.phase = 'paused';
+      syncBodyState('paused');
+    }
+    setInternetLostModal(true);
+  }, [syncBodyState]);
+
+  const triggerInternetDisconnectStopRef = useRef(triggerInternetDisconnectStop);
+  triggerInternetDisconnectStopRef.current = triggerInternetDisconnectStop;
+
   const ensureOnlineConnected = useCallback(() => {
     if (!onlineClientRef.current) {
       const client = new OnlineRaceClient();
@@ -290,6 +334,9 @@ export default function App() {
       client.onStatusChange((conn) => {
         setOnlineConnected(conn);
         if (client.clientId) setOnlineClientId(client.clientId);
+        if (!conn) {
+          triggerInternetDisconnectStopRef.current();
+        }
       });
 
       client.onMessage((msg) => {
@@ -337,14 +384,16 @@ export default function App() {
             msg.fromPlayerId,
             msg.s,
             msg.laneX,
-            msg.speedMps
+            msg.speedMps,
+            msg.isDouble
           );
           soundRef.current?.playBombLaunch();
         } else if (msg.type === 'race:bomb_struck') {
           const hitLocal = applyRemoteBombStruck(
             gameStateRef.current,
             msg.fromPlayerId,
-            msg.targetPlayerId
+            msg.targetPlayerId,
+            msg.isDouble
           );
           if (hitLocal) {
             soundRef.current?.playExplosion();
@@ -358,10 +407,13 @@ export default function App() {
             soundRef.current?.playFinishFanfare(snap.position <= 2 || snap.position === 1);
 
             const prevP = profileRef.current;
+            const nextExp = prevP.exp + snap.expEarned;
             const updatedProfile: PlayerProfile = {
               ...prevP,
               coins: prevP.coins + snap.rewardCoins,
               diamonds: prevP.diamonds + snap.rewardDiamonds,
+              exp: nextExp,
+              driverLevel: computeDriverLevelFromExp(nextExp),
             };
             profileRef.current = updatedProfile;
             setProfile(updatedProfile);
@@ -384,6 +436,7 @@ export default function App() {
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       bombJustPressedRef.current = false;
+      doubleBombJustPressedRef.current = false;
       gameStateRef.current.phase = 'paused';
       syncBodyState('paused');
     } else if (current === 'paused') {
@@ -398,6 +451,7 @@ export default function App() {
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
     bombJustPressedRef.current = false;
+    doubleBombJustPressedRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
     if (onlineClientRef.current && onlineRoom) {
@@ -406,6 +460,7 @@ export default function App() {
     setOnlineRoom(null);
     setOnlineError(null);
     setShowOnlineHub(false);
+    setInternetLostModal(false);
     setActiveMode('solo');
 
     const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
@@ -487,6 +542,16 @@ export default function App() {
   const handleBuyOrEquipCar = useCallback(
     (carId: string) => {
       const res = buyOrEquipCar(profileRef.current, carId);
+      if (res.ok) {
+        applyProfile(res.profile);
+      }
+    },
+    [applyProfile]
+  );
+
+  const handleBuyOrEquipCharacter = useCallback(
+    (characterId: string) => {
+      const res = buyOrEquipCharacter(profileRef.current, characterId);
       if (res.ok) {
         applyProfile(res.profile);
       }
@@ -646,6 +711,12 @@ export default function App() {
         return;
       }
 
+      if (code === 'KeyG' && currentPhase === 'playing') {
+        e.preventDefault();
+        doubleBombJustPressedRef.current = true;
+        return;
+      }
+
       if (
         code === 'ArrowLeft' ||
         code === 'ArrowRight' ||
@@ -667,11 +738,23 @@ export default function App() {
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       bombJustPressedRef.current = false;
+      doubleBombJustPressedRef.current = false;
+    };
+
+    const handleOnlineEvt = () => {
+      setNavigatorOnline(true);
+    };
+
+    const handleOfflineEvt = () => {
+      setNavigatorOnline(false);
+      triggerInternetDisconnectStopRef.current();
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', clearInputs);
+    window.addEventListener('online', handleOnlineEvt);
+    window.addEventListener('offline', handleOfflineEvt);
     document.addEventListener('visibilitychange', clearInputs);
 
     let disposed = false;
@@ -709,7 +792,9 @@ export default function App() {
           keys.has('KeyW');
         const brake = keys.has('ArrowDown') || keys.has('KeyS');
         const fireBomb = bombJustPressedRef.current;
+        const fireDoubleBomb = doubleBombJustPressedRef.current;
         bombJustPressedRef.current = false;
+        doubleBombJustPressedRef.current = false;
 
         stepRaceSimulation(state, dt, {
           steerAxis: right - left,
@@ -717,6 +802,7 @@ export default function App() {
           boostHeld: boost,
           brakeHeld: brake,
           fireBombJustPressed: fireBomb,
+          fireDoubleBombJustPressed: fireDoubleBomb,
           steerSensitivity: getSensitivityMultiplier(activeSettings.steeringSensitivity),
         });
 
@@ -730,6 +816,7 @@ export default function App() {
           else if (ev.type === 'speed_pickup') sound.playSpeedPad();
           else if (ev.type === 'shield_pickup') sound.playShieldPickup();
           else if (ev.type === 'shield_block') sound.playShieldBlock();
+          else if (ev.type === 'flight_start') sound.playFlightStart();
           else if (ev.type === 'bomb_launch') {
             sound.playBombLaunch();
             if (state.mode === 'online' && onlineClientRef.current) {
@@ -739,6 +826,7 @@ export default function App() {
                 s: ev.s,
                 laneX: ev.laneX,
                 speedMps: Math.max(p.speedMps + 44, 102),
+                isDouble: Boolean(ev.isDouble),
               });
             }
           } else if (ev.type === 'bomb_hit_remote' && ev.targetId) {
@@ -746,6 +834,7 @@ export default function App() {
               onlineClientRef.current.send({
                 type: 'race:bomb_hit',
                 targetPlayerId: ev.targetId,
+                isDouble: Boolean(ev.isDouble),
               });
             }
           } else if (ev.type === 'explosion') sound.playExplosion();
@@ -770,6 +859,8 @@ export default function App() {
             shieldActive: player.shieldTimer > 0,
             speedBoostActive: player.speedBoostTimer > 0,
             stunned: player.stunTimer > 0,
+            exploded: player.explodedTimer > 0,
+            flying: player.flightTimer > 0 || player.altitudeY > 0.6,
             topSpeedKmh: Math.round(state.topSpeedKmh),
           });
         }
@@ -798,6 +889,9 @@ export default function App() {
         if (hudRefs.current.bombsText) {
           hudRefs.current.bombsText.textContent = String(state.bombsAmmo);
         }
+        if (hudRefs.current.zoneLabelText) {
+          hudRefs.current.zoneLabelText.textContent = getRoadZoneLabel(state.currentRoadZone);
+        }
         if (hudRefs.current.nitroBarFill) {
           const nitroPct = Math.round((state.nitro / Math.max(1, state.maxNitro)) * 100);
           hudRefs.current.nitroBarFill.style.width = `${nitroPct}%`;
@@ -823,6 +917,20 @@ export default function App() {
         }
         if (hudRefs.current.speedBanner) {
           hudRefs.current.speedBanner.classList.toggle('hidden', player.speedBoostTimer <= 0);
+        }
+        if (hudRefs.current.flightBanner) {
+          hudRefs.current.flightBanner.classList.toggle(
+            'hidden',
+            player.flightTimer <= 0 && player.altitudeY <= 0.6
+          );
+        }
+        if (hudRefs.current.explosionOverlay && hudRefs.current.explosionTimerText) {
+          const isExploded = player.explodedTimer > 0;
+          hudRefs.current.explosionOverlay.classList.toggle('hidden', !isExploded);
+          if (isExploded) {
+            const secs = Math.max(1, Math.min(4, Math.ceil(player.explodedTimer)));
+            hudRefs.current.explosionTimerText.textContent = `Reprise dans ${secs}s`;
+          }
         }
         if (hudRefs.current.countdownOverlay && hudRefs.current.countdownText) {
           const showCountdown = state.countdownSec > 0 || state.goBannerTimer > 0;
@@ -871,11 +979,14 @@ export default function App() {
             : prevP.highestLevel;
 
           const nextCurrentLevel = canAdvanceNext ? nextLvl : prevP.currentLevel;
+          const nextExp = prevP.exp + snap.expEarned;
 
           const updatedProfile: PlayerProfile = {
             ...prevP,
             coins: prevP.coins + snap.rewardCoins,
             diamonds: prevP.diamonds + snap.rewardDiamonds,
+            exp: nextExp,
+            driverLevel: computeDriverLevelFromExp(nextExp),
             currentLevel: nextCurrentLevel,
             highestLevel: unlockedNextLevel,
             levelStars: nextLevelStars,
@@ -918,6 +1029,8 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', clearInputs);
+      window.removeEventListener('online', handleOnlineEvt);
+      window.removeEventListener('offline', handleOfflineEvt);
       document.removeEventListener('visibilitychange', clearInputs);
       controller.dispose();
       sound.dispose();
@@ -944,6 +1057,7 @@ export default function App() {
             profile={profile}
             bestTimeFormatted={bestTimeMs !== null ? formatRaceTime(bestTimeMs) : null}
             muted={muted}
+            navigatorOnline={navigatorOnline}
             activeHubTab={activeHubTab}
             turntableDeg={turntableDeg}
             selectedChallengeId={selectedChallengeId}
@@ -959,6 +1073,7 @@ export default function App() {
             }}
             onUpdateUsername={handleUpdateUsername}
             onBuyOrEquipCar={handleBuyOrEquipCar}
+            onBuyOrEquipCharacter={handleBuyOrEquipCharacter}
             onSellCar={handleSellCar}
             onPurchaseUpgrade={handlePurchaseUpgrade}
             onChangePaint={handleChangePaint}
@@ -970,7 +1085,9 @@ export default function App() {
             onlineRoom={onlineRoom}
             onlineError={onlineError}
             onOpenOnline={() => {
-              ensureOnlineConnected();
+              if (navigatorOnline) {
+                ensureOnlineConnected();
+              }
               setOnlineError(null);
               setShowOnlineHub(true);
             }}
@@ -979,6 +1096,7 @@ export default function App() {
               setShowOnlineHub(false);
             }}
             onCreateOnlineRoom={(durationMinutes: RoomDurationMinutes) => {
+              if (!navigatorOnline) return;
               const client = ensureOnlineConnected();
               client.send({
                 type: 'room:create',
@@ -987,6 +1105,7 @@ export default function App() {
               });
             }}
             onJoinOnlineRoom={(code: string) => {
+              if (!navigatorOnline) return;
               const client = ensureOnlineConnected();
               client.send({
                 type: 'room:join',
@@ -1006,6 +1125,7 @@ export default function App() {
               });
             }}
             onStartOnlineRace={() => {
+              if (!navigatorOnline) return;
               onlineClientRef.current?.send({ type: 'room:start' });
             }}
             onClearOnlineError={() => setOnlineError(null)}
@@ -1041,10 +1161,14 @@ export default function App() {
               soundRef.current?.ensureStarted();
               bombJustPressedRef.current = true;
             }}
+            onFireDoubleBomb={() => {
+              soundRef.current?.ensureStarted();
+              doubleBombJustPressedRef.current = true;
+            }}
           />
         )}
 
-        {(phase === 'paused' || phase === 'gameover') && !settingsOpen && (
+        {(phase === 'paused' || phase === 'gameover') && !settingsOpen && !internetLostModal && (
           <StatusModal
             mode={phase === 'paused' ? 'paused' : 'gameover'}
             snapshot={finishSnapshot}
@@ -1062,6 +1186,40 @@ export default function App() {
             onOpenMap={openMapHub}
             onOpenSettings={() => setSettingsOpen(true)}
           />
+        )}
+
+        {internetLostModal && (
+          <div
+            data-testid="internet-lost-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="internet-lost-title"
+            className="absolute inset-0 z-50 flex items-center justify-center p-5 bg-black/82"
+          >
+            <div className="w-full max-w-[316px] rounded-2xl border border-rose-400/70 bg-[#0b1222] p-5 text-center shadow-2xl animate-modal-in">
+              <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400 flex items-center justify-center text-rose-300">
+                <WifiOff className="w-6 h-6" />
+              </div>
+              <h2
+                id="internet-lost-title"
+                className="mt-3 text-lg font-black italic uppercase tracking-wider text-rose-300"
+              >
+                Problème de connexion internet
+              </h2>
+              <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
+                La connexion internet a été coupée. La partie en ligne a été arrêtée. Vous pouvez revenir à l’écran de jeu ou lancer un mode hors ligne.
+              </p>
+              <button
+                type="button"
+                data-testid="internet-lost-return-btn"
+                onClick={returnToTitle}
+                className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black italic uppercase tracking-wider text-xs cursor-pointer shadow-lg"
+              >
+                <Home className="w-4 h-4" />
+                <span>Retour à l’écran de jeu</span>
+              </button>
+            </div>
+          </div>
         )}
 
         <SettingsModal

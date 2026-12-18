@@ -24,6 +24,36 @@ export const ROAD_HALF_WIDTH = 6.2;
 export const CAR_HALF_WIDTH = 1.02;
 export const CAR_HALF_LENGTH = 2.25;
 
+export type RoadZoneType = 'asphalt' | 'dirt_dune' | 'laterite' | 'coastal';
+
+export const ROAD_ZONE_SEGMENTS: Array<{
+  zone: RoadZoneType;
+  label: string;
+  lengthMeters: number;
+}> = [
+  { zone: 'asphalt', label: 'Autoroute Urbaine', lengthMeters: 650 },
+  { zone: 'dirt_dune', label: 'Route de Terre & Dunes', lengthMeters: 850 },
+  { zone: 'laterite', label: 'Piste Latérite Rouge', lengthMeters: 750 },
+  { zone: 'coastal', label: 'Corniche Côtière', lengthMeters: 750 },
+];
+
+const ROAD_ZONE_CYCLE_LENGTH = ROAD_ZONE_SEGMENTS.reduce((sum, z) => sum + z.lengthMeters, 0);
+
+export function getRoadZoneAt(s: number): RoadZoneType {
+  if (s < 0) return 'asphalt';
+  const mod = s % ROAD_ZONE_CYCLE_LENGTH;
+  let acc = 0;
+  for (const seg of ROAD_ZONE_SEGMENTS) {
+    acc += seg.lengthMeters;
+    if (mod < acc) return seg.zone;
+  }
+  return 'asphalt';
+}
+
+export function getRoadZoneLabel(zone: RoadZoneType): string {
+  return ROAD_ZONE_SEGMENTS.find((z) => z.zone === zone)?.label ?? 'Autoroute Urbaine';
+}
+
 // Curvature profile along distance s (radians per meter)
 export function rawTrackCurvature(s: number): number {
   if (s < 40) return 0; // straight starting grid

@@ -43,15 +43,6 @@ export function IntroSplash({ onComplete }: IntroSplashProps) {
         isBlackReveal ? 'bg-black' : 'bg-[#070b14]'
       }`}
     >
-      <button
-        type="button"
-        onClick={onComplete}
-        aria-label="Passer l'introduction"
-        className="absolute top-4 right-4 px-3 py-1.5 rounded border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] font-bold uppercase tracking-wider text-slate-300 cursor-pointer"
-      >
-        Passer
-      </button>
-
       {!isBlackReveal ? (
         <div className="w-full max-w-[270px] flex flex-col items-center text-center animate-panel-rise">
           <div className="text-[11px] font-extrabold uppercase tracking-[0.26em] text-cyan-400">

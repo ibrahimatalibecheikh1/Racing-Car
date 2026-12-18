@@ -57,6 +57,23 @@ export interface TimeTrialChallenge {
   rewardDiamonds: number;
 }
 
+export interface CharacterSpec {
+  id: string;
+  name: string;
+  role: string;
+  expBonusValue: number;
+  expIsMultiplier: boolean;
+  expBadge: string;
+  speedBonusKmh: number;
+  accelBonus: number;
+  priceCoins: number;
+  priceDiamonds: number;
+  portraitUrl: string;
+  accentCss: string;
+  suitHex: number;
+  accessory: 'backpack' | 'watch' | 'glasses' | 'chain' | 'headset';
+}
+
 export interface PlayerUpgrades {
   engine: number; // 1..5
   accel: number; // 1..5
@@ -68,6 +85,10 @@ export interface PlayerProfile {
   username: string;
   coins: number;
   diamonds: number;
+  exp: number;
+  driverLevel: number;
+  ownedCharacterIds: string[];
+  equippedCharacterId: string | null;
   ownedCarIds: string[];
   equippedCarId: string;
   carColorHex: number;
@@ -350,12 +371,99 @@ export const TIME_TRIAL_CHALLENGES: TimeTrialChallenge[] = [
   },
 ];
 
+export const CHARACTER_CATALOG: CharacterSpec[] = [
+  {
+    id: 'cherif-kane',
+    name: 'Chérif Kane',
+    role: 'Pilote Légende · +Rapide',
+    expBonusValue: 1000,
+    expIsMultiplier: true,
+    expBadge: '1000× EXP',
+    speedBonusKmh: 38,
+    accelBonus: 0.26,
+    priceCoins: 35000,
+    priceDiamonds: 1000,
+    portraitUrl: '/assets/images/char_cherif_kane_1797546443422.jpg',
+    accentCss: '#ef4444',
+    suitHex: 0x3b82f6,
+    accessory: 'backpack',
+  },
+  {
+    id: 'abdou-faye',
+    name: 'Abdou Faye',
+    role: 'Pilote Pro · Biturbo',
+    expBonusValue: 500,
+    expIsMultiplier: false,
+    expBadge: '+500 EXP',
+    speedBonusKmh: 24,
+    accelBonus: 0.16,
+    priceCoins: 16000,
+    priceDiamonds: 700,
+    portraitUrl: '/assets/images/char_abdou_faye_1797546443428.jpg',
+    accentCss: '#38bdf8',
+    suitHex: 0x2563eb,
+    accessory: 'watch',
+  },
+  {
+    id: 'ogo',
+    name: 'Ogo',
+    role: 'Stratège GT · Visière',
+    expBonusValue: 350,
+    expIsMultiplier: false,
+    expBadge: '+350 EXP',
+    speedBonusKmh: 16,
+    accelBonus: 0.11,
+    priceCoins: 12000,
+    priceDiamonds: 450,
+    portraitUrl: '/assets/images/char_ogo_1797546444002.jpg',
+    accentCss: '#10b981',
+    suitHex: 0x3b82f6,
+    accessory: 'glasses',
+  },
+  {
+    id: 'ndiaye-city',
+    name: 'Ndiaye City',
+    role: 'Pilote Urbain · Sprint',
+    expBonusValue: 350,
+    expIsMultiplier: false,
+    expBadge: '+350 EXP',
+    speedBonusKmh: 16,
+    accelBonus: 0.11,
+    priceCoins: 12000,
+    priceDiamonds: 450,
+    portraitUrl: '/assets/images/char_ndiaye_city_1797546444802.jpg',
+    accentCss: '#f59e0b',
+    suitHex: 0x3b82f6,
+    accessory: 'chain',
+  },
+  {
+    id: 'ndiaye-nopp',
+    name: 'Ndiaye Nopp',
+    role: 'Pilote Proto · Radio',
+    expBonusValue: 350,
+    expIsMultiplier: false,
+    expBadge: '+350 EXP',
+    speedBonusKmh: 16,
+    accelBonus: 0.11,
+    priceCoins: 12000,
+    priceDiamonds: 450,
+    portraitUrl: '/assets/images/char_ndiaye_nopp_1797546444837.jpg',
+    accentCss: '#a855f7',
+    suitHex: 0x3b82f6,
+    accessory: 'headset',
+  },
+];
+
 export const MAX_UPGRADE_LEVEL = 5;
 
 export const DEFAULT_PROFILE: PlayerProfile = {
   username: 'PILOTE_2027',
   coins: 1500,
   diamonds: 25,
+  exp: 0,
+  driverLevel: 1,
+  ownedCharacterIds: [],
+  equippedCharacterId: null,
   ownedCarIds: ['veloce-gt'],
   equippedCarId: 'veloce-gt',
   carColorHex: 0xb80e2a,
@@ -421,10 +529,51 @@ export function getLevelDifficultyConfig(level: number): {
   };
 }
 
+export function computeDriverLevelFromExp(exp: number): number {
+  const safeExp = Math.max(0, Math.floor(exp));
+  return 1 + Math.floor(Math.sqrt(safeExp / 250));
+}
+
+export function getCharacterSpec(characterId: string | null | undefined): CharacterSpec | null {
+  if (!characterId) return null;
+  return CHARACTER_CATALOG.find((c) => c.id === characterId) ?? null;
+}
+
+export function computeRaceExpEarned(
+  position: number,
+  mode: GameMode,
+  profile: PlayerProfile
+): number {
+  const baseExp =
+    mode === 'online'
+      ? position === 1
+        ? 140
+        : position <= 3
+        ? 95
+        : 60
+      : position === 1
+      ? 120
+      : position === 2
+      ? 85
+      : position === 3
+      ? 60
+      : 30;
+
+  if (mode === 'online') {
+    // Online mode enforces equal cars & perks for fair play
+    return baseExp;
+  }
+
+  const char = getCharacterSpec(profile.equippedCharacterId);
+  if (!char) return baseExp;
+  return char.expIsMultiplier ? baseExp * char.expBonusValue : baseExp + char.expBonusValue;
+}
+
 export function sanitizeProfile(raw: Partial<PlayerProfile> | null | undefined): PlayerProfile {
   if (!raw || typeof raw !== 'object') {
     return {
       ...DEFAULT_PROFILE,
+      ownedCharacterIds: [],
       ownedCarIds: [...DEFAULT_PROFILE.ownedCarIds],
       upgrades: { ...DEFAULT_PROFILE.upgrades },
       levelStars: {},
@@ -434,6 +583,23 @@ export function sanitizeProfile(raw: Partial<PlayerProfile> | null | undefined):
 
   const clampInt = (val: unknown, min: number, max: number, fallback: number) =>
     typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.min(max, Math.round(val))) : fallback;
+
+  const ownedCharSet = new Set<string>();
+  if (Array.isArray(raw.ownedCharacterIds)) {
+    for (const id of raw.ownedCharacterIds) {
+      if (typeof id === 'string' && CHARACTER_CATALOG.some((c) => c.id === id)) {
+        ownedCharSet.add(id);
+      }
+    }
+  }
+  const ownedCharacterIds = Array.from(ownedCharSet);
+  const equippedCharacterId =
+    typeof raw.equippedCharacterId === 'string' && ownedCharSet.has(raw.equippedCharacterId)
+      ? raw.equippedCharacterId
+      : null;
+
+  const exp = clampInt(raw.exp, 0, 999_999_999, 0);
+  const driverLevel = computeDriverLevelFromExp(exp);
 
   const ownedSet = new Set<string>(['veloce-gt']);
   if (Array.isArray(raw.ownedCarIds)) {
@@ -499,6 +665,10 @@ export function sanitizeProfile(raw: Partial<PlayerProfile> | null | undefined):
     username: typeof raw.username === 'string' ? sanitizeUsername(raw.username) : DEFAULT_PROFILE.username,
     coins: clampInt(raw.coins, 0, 9_999_999, DEFAULT_PROFILE.coins),
     diamonds: clampInt(raw.diamonds, 0, 999_999, DEFAULT_PROFILE.diamonds),
+    exp,
+    driverLevel,
+    ownedCharacterIds,
+    equippedCharacterId,
     ownedCarIds,
     equippedCarId,
     carColorHex: validColor,
@@ -547,25 +717,74 @@ export function getEquippedCarSpec(profile: PlayerProfile): CarModelSpec {
   return CAR_CATALOG.find((c) => c.id === profile.equippedCarId) ?? CAR_CATALOG[0];
 }
 
-export function getCarPerformanceStats(profile: PlayerProfile): {
+export function getCarPerformanceStats(
+  profile: PlayerProfile,
+  mode: GameMode = 'solo'
+): {
   topSpeedBonusKmh: number;
   accelMultiplier: number;
   maxNitroCapacity: number;
   startingBombs: number;
   reliabilityFactor: number;
 } {
+  // Online mode enforces 100% equal baseline cars (ignores upgrades, car tiers & equipped drivers)
+  if (mode === 'online') {
+    return {
+      topSpeedBonusKmh: 0,
+      accelMultiplier: 1,
+      maxNitroCapacity: 100,
+      startingBombs: 3,
+      reliabilityFactor: 0.9,
+    };
+  }
+
   const spec = getEquippedCarSpec(profile);
+  const char = getCharacterSpec(profile.equippedCharacterId);
   const engineBonus = (profile.upgrades.engine - 1) * 7.5;
   const accelBonus = (profile.upgrades.accel - 1) * 0.12;
   const nitroBonus = (profile.upgrades.nitro - 1) * 12;
   const bombsCount = 2 + profile.upgrades.bombs;
 
   return {
-    topSpeedBonusKmh: spec.speedBonusKmh + engineBonus,
-    accelMultiplier: 1 + spec.accelBonus + accelBonus,
+    topSpeedBonusKmh: spec.speedBonusKmh + engineBonus + (char?.speedBonusKmh ?? 0),
+    accelMultiplier: 1 + spec.accelBonus + accelBonus + (char?.accelBonus ?? 0),
     maxNitroCapacity: 100 + spec.nitroCapacityBonus + nitroBonus,
     startingBombs: bombsCount,
     reliabilityFactor: spec.reliability / 100,
+  };
+}
+
+export function buyOrEquipCharacter(
+  profile: PlayerProfile,
+  characterId: string
+): { profile: PlayerProfile; ok: boolean; reason?: string } {
+  const spec = CHARACTER_CATALOG.find((c) => c.id === characterId);
+  if (!spec) return { profile, ok: false, reason: 'Personnage introuvable.' };
+
+  if (profile.ownedCharacterIds.includes(characterId)) {
+    const nextEquipped = profile.equippedCharacterId === characterId ? null : characterId;
+    return {
+      profile: {
+        ...profile,
+        equippedCharacterId: nextEquipped,
+      },
+      ok: true,
+    };
+  }
+
+  if (profile.coins < spec.priceCoins || profile.diamonds < spec.priceDiamonds) {
+    return { profile, ok: false, reason: 'Pièces ou diamants insuffisants.' };
+  }
+
+  return {
+    profile: {
+      ...profile,
+      coins: profile.coins - spec.priceCoins,
+      diamonds: profile.diamonds - spec.priceDiamonds,
+      ownedCharacterIds: [...profile.ownedCharacterIds, characterId],
+      equippedCharacterId: characterId,
+    },
+    ok: true,
   };
 }
 

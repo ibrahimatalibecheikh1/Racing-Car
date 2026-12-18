@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   ROAD_HALF_WIDTH,
+  ROAD_ZONE_SEGMENTS,
   TRACK_LENGTH,
   TRACK_RUNOFF_END,
   TRACK_RUNOFF_START,
+  getRoadZoneAt,
   sampleTrackAt,
+  type RoadZoneType,
   type TrackSample,
 } from './trackMath';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
@@ -245,10 +248,48 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   rimLight.position.set(-40, 28, 40);
   scene.add(rimLight);
 
-  // --- Elevated Urban Highway Geometry ---
-  const roadGeo = buildRibbonGeometry(
+  // --- Zoned Highway / Dirt Dune / Laterite / Coastal Road Segments ---
+  const roadMatAsphalt = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.asphaltMap,
+    roughnessMap: textures.asphaltRoughness,
+    roughness: 0.72,
+    metalness: 0.14,
+  });
+  const roadMatDirt = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.dirtRoadMap,
+    roughness: 0.92,
+    metalness: 0.04,
+  });
+  const roadMatLaterite = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.lateriteRoadMap,
+    roughness: 0.88,
+    metalness: 0.06,
+  });
+  const roadMatCoastal = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.coastalRoadMap,
+    roughnessMap: textures.asphaltRoughness,
+    roughness: 0.62,
+    metalness: 0.18,
+  });
+
+  const roadZoneGeos: THREE.BufferGeometry[] = [];
+  const getRoadMatForZone = (z: RoadZoneType) =>
+    z === 'dirt_dune'
+      ? roadMatDirt
+      : z === 'laterite'
+      ? roadMatLaterite
+      : z === 'coastal'
+      ? roadMatCoastal
+      : roadMatAsphalt;
+
+  // Runoff entry (-80 to 0)
+  const entryGeo = buildRibbonGeometry(
     TRACK_RUNOFF_START,
-    TRACK_RUNOFF_END,
+    0,
     4,
     -ROAD_HALF_WIDTH,
     ROAD_HALF_WIDTH,
@@ -258,16 +299,35 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     false,
     1
   );
-  const roadMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: textures.asphaltMap,
-    roughnessMap: textures.asphaltRoughness,
-    roughness: 0.72,
-    metalness: 0.14,
-  });
-  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-  roadMesh.receiveShadow = true;
-  scene.add(roadMesh);
+  roadZoneGeos.push(entryGeo);
+  const entryMesh = new THREE.Mesh(entryGeo, roadMatAsphalt);
+  entryMesh.receiveShadow = true;
+  scene.add(entryMesh);
+
+  let segS = 0;
+  let segIdx = 0;
+  while (segS < TRACK_RUNOFF_END) {
+    const segSpec = ROAD_ZONE_SEGMENTS[segIdx % ROAD_ZONE_SEGMENTS.length];
+    const endS = Math.min(TRACK_RUNOFF_END, segS + segSpec.lengthMeters);
+    const segGeo = buildRibbonGeometry(
+      segS,
+      endS,
+      4,
+      -ROAD_HALF_WIDTH,
+      ROAD_HALF_WIDTH,
+      0,
+      0,
+      18,
+      false,
+      1
+    );
+    roadZoneGeos.push(segGeo);
+    const segMesh = new THREE.Mesh(segGeo, getRoadMatForZone(segSpec.zone));
+    segMesh.receiveShadow = true;
+    scene.add(segMesh);
+    segS = endS;
+    segIdx++;
+  }
 
   const deckGeo = buildRibbonGeometry(
     TRACK_RUNOFF_START,
@@ -480,6 +540,47 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   buildings.computeBoundingSphere();
   scene.add(buildings);
 
+  // Rolling 3D Sand Dunes flanking "dirt_dune" and "laterite" zones
+  const duneGeo = new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  const duneMat = new THREE.MeshStandardMaterial({
+    color: 0xd99b52,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const dunePositions: Array<{ s: number; side: number; lat: number; sx: number; sy: number; sz: number }> = [];
+  for (let s = 120; s < TRACK_RUNOFF_END - 200; s += 85) {
+    const z = getRoadZoneAt(s);
+    if (z === 'dirt_dune' || z === 'laterite') {
+      const side = dunePositions.length % 2 === 0 ? -1 : 1;
+      dunePositions.push({
+        s,
+        side,
+        lat: ROAD_HALF_WIDTH + 18 + (dunePositions.length % 3) * 9,
+        sx: 14 + (dunePositions.length % 4) * 4,
+        sy: 5.5 + (dunePositions.length % 3) * 2.4,
+        sz: 24 + (dunePositions.length % 3) * 7,
+      });
+    }
+  }
+  const duneCount = Math.max(1, dunePositions.length);
+  const dunes = new THREE.InstancedMesh(duneGeo, duneMat, duneCount);
+  dunePositions.forEach((d, idx) => {
+    sampleTrackAt(d.s, _sample);
+    _pos.set(
+      _sample.x + _sample.rx * d.side * d.lat,
+      _sample.y - 3.0,
+      _sample.z + _sample.rz * d.side * d.lat
+    );
+    _euler.set(0, -_sample.heading + 0.35, 0);
+    _quat.setFromEuler(_euler);
+    _scale.set(d.sx, d.sy, d.sz);
+    _mat4.compose(_pos, _quat, _scale);
+    dunes.setMatrixAt(idx, _mat4);
+  });
+  dunes.instanceMatrix.needsUpdate = true;
+  dunes.computeBoundingSphere();
+  scene.add(dunes);
+
   // Finish Line Gantry Arch
   sampleTrackAt(TRACK_LENGTH, _sample);
   const gantryGroup = new THREE.Group();
@@ -624,21 +725,88 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   roadFlagPoles.computeBoundingSphere();
   scene.add(roadFlagPoles);
 
-  // --- Track Interactive Props (Fixed Obstacles, Speed Pads, Shield Pickups, Coins, Road Nitro, Bomb Crates) ---
+  // --- Track Interactive Props (4 Distinct Obstacle Variants, Volant, Speed Pads, Shield Pickups, Coins, Road Nitro, Bomb Crates) ---
   const ITEM_POOL_MAX = 48;
 
-  const obstacleGeo = new THREE.BoxGeometry(1.75, 0.9, 0.72);
-  const obstacleMat = new THREE.MeshStandardMaterial({
+  // Variant 1: Jersey Barrier
+  const obstacleBarrierGeo = new THREE.BoxGeometry(1.82, 0.92, 0.72);
+  const obstacleBarrierMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: textures.curbMap,
     emissive: 0xdc2626,
-    emissiveIntensity: 0.42,
-    roughness: 0.42,
-    metalness: 0.35,
+    emissiveIntensity: 0.38,
+    roughness: 0.44,
+    metalness: 0.3,
   });
-  const obstacleInstanced = new THREE.InstancedMesh(obstacleGeo, obstacleMat, ITEM_POOL_MAX);
-  obstacleInstanced.frustumCulled = false;
-  scene.add(obstacleInstanced);
+  const obstacleBarrierInst = new THREE.InstancedMesh(
+    obstacleBarrierGeo,
+    obstacleBarrierMat,
+    ITEM_POOL_MAX
+  );
+  obstacleBarrierInst.frustumCulled = false;
+  scene.add(obstacleBarrierInst);
+
+  // Variant 2: Desert Sandstone Boulder
+  const obstacleRockGeo = new THREE.DodecahedronGeometry(0.82, 0);
+  const obstacleRockMat = new THREE.MeshStandardMaterial({
+    color: 0x9a6b42,
+    roughness: 0.92,
+    metalness: 0.05,
+  });
+  const obstacleRockInst = new THREE.InstancedMesh(
+    obstacleRockGeo,
+    obstacleRockMat,
+    ITEM_POOL_MAX
+  );
+  obstacleRockInst.frustumCulled = false;
+  scene.add(obstacleRockInst);
+
+  // Variant 3: Hazard Barrel
+  const obstacleBarrelGeo = new THREE.CylinderGeometry(0.56, 0.56, 1.08, 12);
+  const obstacleBarrelMat = new THREE.MeshStandardMaterial({
+    color: 0xea580c,
+    emissive: 0x7c2d12,
+    emissiveIntensity: 0.3,
+    roughness: 0.38,
+    metalness: 0.55,
+  });
+  const obstacleBarrelInst = new THREE.InstancedMesh(
+    obstacleBarrelGeo,
+    obstacleBarrelMat,
+    ITEM_POOL_MAX
+  );
+  obstacleBarrelInst.frustumCulled = false;
+  scene.add(obstacleBarrelInst);
+
+  // Variant 4: Chicane Tire Wall
+  const obstacleTiresGeo = new THREE.TorusGeometry(0.52, 0.24, 10, 16);
+  const obstacleTiresMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    emissive: 0xfacc15,
+    emissiveIntensity: 0.18,
+    roughness: 0.86,
+    metalness: 0.12,
+  });
+  const obstacleTiresInst = new THREE.InstancedMesh(
+    obstacleTiresGeo,
+    obstacleTiresMat,
+    ITEM_POOL_MAX
+  );
+  obstacleTiresInst.frustumCulled = false;
+  scene.add(obstacleTiresInst);
+
+  // Rare "Volant" Winged Flight Pickup
+  const volantGeo = new THREE.BoxGeometry(1.75, 0.24, 0.72);
+  const volantMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0xfacc15,
+    emissiveIntensity: 1.35,
+    metalness: 0.85,
+    roughness: 0.16,
+  });
+  const volantInstanced = new THREE.InstancedMesh(volantGeo, volantMat, 8);
+  volantInstanced.frustumCulled = false;
+  scene.add(volantInstanced);
 
   const speedPadGeo = new THREE.BoxGeometry(2.3, 0.06, 4.4);
   const speedPadMat = new THREE.MeshStandardMaterial({
@@ -849,7 +1017,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       sampleTrackAt(r.s, _sample);
 
       const wx = _sample.x + _sample.rx * r.laneX;
-      const wy = _sample.y + _sample.ry * r.laneX;
+      const wy = _sample.y + _sample.ry * r.laneX + (garageShowcaseEnabled ? 0 : r.altitudeY);
       const wz = _sample.z + _sample.rz * r.laneX;
       rig.root.position.set(wx, wy, wz);
 
@@ -860,10 +1028,16 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       _quat.setFromRotationMatrix(_basisMat);
       rig.root.quaternion.copy(_quat);
 
+      const isFlying = !garageShowcaseEnabled && (r.flightTimer > 0 || r.altitudeY > 0.6);
       rig.chassisGroup.rotation.z = garageShowcaseEnabled && r.isPlayer ? 0 : r.bodyRoll;
       rig.chassisGroup.rotation.y = garageShowcaseEnabled && r.isPlayer ? 0 : -r.steerAngle * 0.22;
+      rig.chassisGroup.rotation.x = isFlying ? 0.08 + Math.sin(elapsedSec * 4) * 0.03 : 0;
 
-      if (r.hitFlashTimer > 0) {
+      if (r.explodedTimer > 0) {
+        const pulse = 0.55 + Math.sin(elapsedSec * 18) * 0.35;
+        rig.bodyMaterial.emissive.setHex(0xff3300);
+        rig.bodyMaterial.emissiveIntensity = pulse;
+      } else if (r.hitFlashTimer > 0) {
         rig.bodyMaterial.emissive.setHex(0xffffff);
         rig.bodyMaterial.emissiveIntensity = 0.65;
       } else if (r.stunTimer > 0) {
@@ -885,7 +1059,8 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
       const showFlame =
         state.phase === 'playing' &&
-        (r.isPlayer ? state.isBoosting || r.speedBoostTimer > 0 : r.speedBoostTimer > 0);
+        r.explodedTimer <= 0 &&
+        (r.isPlayer ? state.isBoosting || r.speedBoostTimer > 0 || isFlying : r.speedBoostTimer > 0);
       for (const flame of rig.nitroFlames) {
         flame.visible = showFlame;
         if (showFlame) {
@@ -894,13 +1069,21 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         }
       }
 
-      rig.animateEffects(elapsedSec, r.shieldTimer > 0 && state.phase === 'playing');
+      rig.animateEffects(
+        elapsedSec,
+        r.shieldTimer > 0 && state.phase === 'playing',
+        isFlying
+      );
     }
 
     // 2. Place Track Interactive Items (visible during playing/paused)
     const showItems = state.phase === 'playing' || state.phase === 'paused';
     if (!showItems) {
-      hideAllInstances(obstacleInstanced, ITEM_POOL_MAX);
+      hideAllInstances(obstacleBarrierInst, ITEM_POOL_MAX);
+      hideAllInstances(obstacleRockInst, ITEM_POOL_MAX);
+      hideAllInstances(obstacleBarrelInst, ITEM_POOL_MAX);
+      hideAllInstances(obstacleTiresInst, ITEM_POOL_MAX);
+      hideAllInstances(volantInstanced, 8);
       hideAllInstances(speedPadInstanced, ITEM_POOL_MAX);
       hideAllInstances(shieldInstanced, ITEM_POOL_MAX);
       hideAllInstances(coinInstanced, ITEM_POOL_MAX * 2);
@@ -908,7 +1091,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       hideAllInstances(bombCrateInstanced, ITEM_POOL_MAX);
       for (const m of bombMeshes) m.visible = false;
     } else {
-      let obsIdx = 0;
+      let barIdx = 0;
+      let rockIdx = 0;
+      let barrelIdx = 0;
+      let tiresIdx = 0;
+      let volantIdx = 0;
       let speedIdx = 0;
       let shieldIdx = 0;
       let coinIdx = 0;
@@ -918,7 +1105,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       for (let i = 0; i < state.trackItems.length; i++) {
         const item = state.trackItems[i];
         if (item.kind !== 'obstacle' && item.collected) continue;
-        // Cull items far behind or >360m ahead for crisp performance
         if (item.s < player.s - 22 || item.s > player.s + 360) continue;
 
         sampleTrackAt(item.s, _sample);
@@ -926,13 +1112,44 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         const iy = _sample.y + _sample.ry * item.laneX;
         const iz = _sample.z + _sample.rz * item.laneX;
 
-        if (item.kind === 'obstacle' && obsIdx < ITEM_POOL_MAX) {
-          _pos.set(ix, iy + 0.45, iz);
-          _euler.set(0, -_sample.heading, 0);
+        if (item.kind === 'obstacle') {
+          const variant = item.obstacleVariant ?? 'barrier';
+          if (variant === 'rock' && rockIdx < ITEM_POOL_MAX) {
+            _pos.set(ix, iy + 0.62, iz);
+            _euler.set(0.3, item.id * 0.7, 0.2);
+            _quat.setFromEuler(_euler);
+            _scale.set(1.15, 0.85, 1.05);
+            _mat4.compose(_pos, _quat, _scale);
+            obstacleRockInst.setMatrixAt(rockIdx++, _mat4);
+          } else if (variant === 'barrel' && barrelIdx < ITEM_POOL_MAX) {
+            _pos.set(ix, iy + 0.54, iz);
+            _euler.set(0, -_sample.heading, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            obstacleBarrelInst.setMatrixAt(barrelIdx++, _mat4);
+          } else if (variant === 'tires' && tiresIdx < ITEM_POOL_MAX) {
+            _pos.set(ix, iy + 0.55, iz);
+            _euler.set(0, -_sample.heading, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(1.35, 0.85, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            obstacleTiresInst.setMatrixAt(tiresIdx++, _mat4);
+          } else if (barIdx < ITEM_POOL_MAX) {
+            _pos.set(ix, iy + 0.45, iz);
+            _euler.set(0, -_sample.heading, 0);
+            _quat.setFromEuler(_euler);
+            _scale.set(1, 1, 1);
+            _mat4.compose(_pos, _quat, _scale);
+            obstacleBarrierInst.setMatrixAt(barIdx++, _mat4);
+          }
+        } else if (item.kind === 'volant' && volantIdx < 8) {
+          _pos.set(ix, iy + 1.05 + Math.sin(elapsedSec * 4.2) * 0.16, iz);
+          _euler.set(0.18, elapsedSec * 2.5, Math.sin(elapsedSec * 3.5) * 0.15);
           _quat.setFromEuler(_euler);
           _scale.set(1, 1, 1);
           _mat4.compose(_pos, _quat, _scale);
-          obstacleInstanced.setMatrixAt(obsIdx++, _mat4);
+          volantInstanced.setMatrixAt(volantIdx++, _mat4);
         } else if (item.kind === 'speed_pad' && speedIdx < ITEM_POOL_MAX) {
           _pos.set(ix, iy + 0.04, iz);
           _euler.set(0, -_sample.heading, 0);
@@ -975,14 +1192,22 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       _quat.identity();
       _scale.set(0.001, 0.001, 0.001);
       _mat4.compose(_pos, _quat, _scale);
-      for (let i = obsIdx; i < ITEM_POOL_MAX; i++) obstacleInstanced.setMatrixAt(i, _mat4);
+      for (let i = barIdx; i < ITEM_POOL_MAX; i++) obstacleBarrierInst.setMatrixAt(i, _mat4);
+      for (let i = rockIdx; i < ITEM_POOL_MAX; i++) obstacleRockInst.setMatrixAt(i, _mat4);
+      for (let i = barrelIdx; i < ITEM_POOL_MAX; i++) obstacleBarrelInst.setMatrixAt(i, _mat4);
+      for (let i = tiresIdx; i < ITEM_POOL_MAX; i++) obstacleTiresInst.setMatrixAt(i, _mat4);
+      for (let i = volantIdx; i < 8; i++) volantInstanced.setMatrixAt(i, _mat4);
       for (let i = speedIdx; i < ITEM_POOL_MAX; i++) speedPadInstanced.setMatrixAt(i, _mat4);
       for (let i = shieldIdx; i < ITEM_POOL_MAX; i++) shieldInstanced.setMatrixAt(i, _mat4);
       for (let i = coinIdx; i < ITEM_POOL_MAX * 2; i++) coinInstanced.setMatrixAt(i, _mat4);
       for (let i = nitroIdx; i < ITEM_POOL_MAX; i++) nitroPadInstanced.setMatrixAt(i, _mat4);
       for (let i = bombIdx; i < ITEM_POOL_MAX; i++) bombCrateInstanced.setMatrixAt(i, _mat4);
 
-      obstacleInstanced.instanceMatrix.needsUpdate = true;
+      obstacleBarrierInst.instanceMatrix.needsUpdate = true;
+      obstacleRockInst.instanceMatrix.needsUpdate = true;
+      obstacleBarrelInst.instanceMatrix.needsUpdate = true;
+      obstacleTiresInst.instanceMatrix.needsUpdate = true;
+      volantInstanced.instanceMatrix.needsUpdate = true;
       speedPadInstanced.instanceMatrix.needsUpdate = true;
       shieldInstanced.instanceMatrix.needsUpdate = true;
       coinInstanced.instanceMatrix.needsUpdate = true;
@@ -1028,6 +1253,10 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         spawnSparkBurst(ex, ey + 0.5, ez, 10, 0xfacc15);
       } else if (ev.type === 'bomb_pickup') {
         spawnSparkBurst(ex, ey + 0.4, ez, 10, 0xf97316);
+      } else if (ev.type === 'flight_start') {
+        spawnSparkBurst(ex, ey + 0.8, ez, 20, 0x38bdf8);
+      } else if (ev.type === 'respawn') {
+        spawnSparkBurst(ex, ey + 0.5, ez, 14, 0x38bdf8);
       } else if (ev.type === 'explosion') {
         spawnSparkBurst(ex, ey + 0.5, ez, 28, 0xff4500);
       }
@@ -1104,7 +1333,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       camera.updateProjectionMatrix();
     } else {
       const chaseDist = state.isBoosting ? 7.8 : 7.0;
-      const chaseHeight = state.isBoosting ? 3.25 : 3.45;
+      const chaseHeight = (state.isBoosting ? 3.25 : 3.45) + player.altitudeY * 0.72;
       const camLane = player.laneX * 0.65;
 
       _targetPos.set(
@@ -1114,11 +1343,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       );
       _lookTarget.set(
         _lookSample.x + _lookSample.rx * (player.laneX * 0.3),
-        _lookSample.y + 1.55,
+        _lookSample.y + 1.55 + player.altitudeY * 0.65,
         _lookSample.z + _lookSample.rz * (player.laneX * 0.3)
       );
 
-      const targetFov = state.isBoosting ? 76 : state.isDrafting ? 69 : 64;
+      const targetFov = player.flightTimer > 0 ? 78 : state.isBoosting ? 76 : state.isDrafting ? 69 : 64;
       const dampAlpha = 1 - Math.exp(-8 * dt);
       camera.fov += (targetFov - camera.fov) * dampAlpha;
       camera.updateProjectionMatrix();
@@ -1191,7 +1420,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   function dispose() {
     textures.dispose();
-    roadGeo.dispose();
+    roadZoneGeos.forEach((g) => g.dispose());
     deckGeo.dispose();
     leftCurbGeo.dispose();
     rightCurbGeo.dispose();
@@ -1201,6 +1430,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     poleGeo.dispose();
     lampHeadGeo.dispose();
     bldgGeo.dispose();
+    duneGeo.dispose();
     skyGeo.dispose();
     sunGeo.dispose();
     gantryPillarGeo.dispose();
@@ -1212,7 +1442,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     roadFlagPoleGeo.dispose();
     roadFlagClothGeo.dispose();
     sparkGeo.dispose();
-    obstacleGeo.dispose();
+    obstacleBarrierGeo.dispose();
+    obstacleRockGeo.dispose();
+    obstacleBarrelGeo.dispose();
+    obstacleTiresGeo.dispose();
+    volantGeo.dispose();
     speedPadGeo.dispose();
     shieldGeo.dispose();
     coinGeo.dispose();
@@ -1220,13 +1454,17 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     bombCrateGeo.dispose();
     bombProjGeo.dispose();
 
-    roadMat.dispose();
+    roadMatAsphalt.dispose();
+    roadMatDirt.dispose();
+    roadMatLaterite.dispose();
+    roadMatCoastal.dispose();
     concreteMat.dispose();
     curbMat.dispose();
     railMat.dispose();
     poleMat.dispose();
     lampHeadMat.dispose();
     bldgMat.dispose();
+    duneMat.dispose();
     skyMat.dispose();
     sunMat.dispose();
     gantryMat.dispose();
@@ -1235,7 +1473,11 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     billboardMats.forEach((m) => m.dispose());
     roadFlagMats.forEach((m) => m.dispose());
     sparkMat.dispose();
-    obstacleMat.dispose();
+    obstacleBarrierMat.dispose();
+    obstacleRockMat.dispose();
+    obstacleBarrelMat.dispose();
+    obstacleTiresMat.dispose();
+    volantMat.dispose();
     speedPadMat.dispose();
     shieldMat.dispose();
     coinMat.dispose();
@@ -1257,10 +1499,12 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     }
   }
 
+  let lastEquippedCharId: string | null = null;
   function applyPlayerCustomization(profile: PlayerProfile) {
     const rig = carRigs[0];
     if (!rig) return;
     const spec = getEquippedCarSpec(profile);
+    lastEquippedCharId = profile.equippedCharacterId ?? null;
     rig.bodyMaterial.color.setHex(profile.carColorHex);
     rig.accentMaterial.color.setHex(profile.accentColorHex);
     rig.setRimStyle(profile.rimStyle);
@@ -1268,6 +1512,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     rig.setBodyStyle(spec.bodyStyle);
     rig.setFlag(profile.flagId);
     rig.setCustomText(profile.customText, profile.customTextColor);
+    rig.setDriverCharacter(garageShowcaseEnabled ? lastEquippedCharId : null);
   }
 
   function applyRemoteCustomization(racerIndex: number, appearance: OnlinePlayerAppearance) {
@@ -1292,6 +1537,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     garageShowcaseEnabled = enabled;
     targetTurntableYaw = yawRad;
     targetTurntablePitch = Math.max(0.08, Math.min(0.65, pitchRad));
+    if (carRigs[0]) {
+      carRigs[0].setDriverCharacter(enabled ? lastEquippedCharId : null);
+    }
   }
 
   function setCameraShakeEnabled(enabled: boolean) {

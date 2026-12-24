@@ -42,6 +42,7 @@ export interface InternalRoom {
   countdownMs: number;
   raceStartAtMs: number;
   raceEndAtMs: number;
+  isMatchmaking?: boolean;
   players: InternalPlayerRecord[];
   lastStandings: OnlineStandingEntry[];
 }
@@ -107,10 +108,11 @@ export class RoomManager {
   }
 
   private getStartGridPos(slotIndex: number): { s: number; laneX: number } {
-    // Same starting line for all online players, spaced cleanly side-by-side
+    // First 5 racers share the exact starting line s=22; additional racers (unlimited lobby) stagger cleanly behind
     const laneSlots = [-4.2, -2.1, 0.0, 2.1, 4.2];
+    const row = Math.floor(slotIndex / laneSlots.length);
     return {
-      s: 22,
+      s: Math.max(4, 22 - row * 6.5),
       laneX: laneSlots[slotIndex % laneSlots.length],
     };
   }
@@ -247,15 +249,11 @@ export class RoomManager {
       return { ok: false, error: 'La course est déjà lancée dans cette salle.' };
     }
 
-    if (room.players.length >= MAX_ROOM_PLAYERS) {
-      return { ok: false, error: `Salle complète (${MAX_ROOM_PLAYERS}/${MAX_ROOM_PLAYERS} joueurs maximum).` };
-    }
-
     this.leaveRoom(clientId, nowMs);
 
     const usedSlots = new Set(room.players.map((p) => p.slotIndex));
     let slotIndex = 0;
-    while (usedSlots.has(slotIndex) && slotIndex < MAX_ROOM_PLAYERS) {
+    while (usedSlots.has(slotIndex)) {
       slotIndex++;
     }
     const grid = this.getStartGridPos(slotIndex);
@@ -320,7 +318,7 @@ export class RoomManager {
       return { ok: false, error: 'Impossible de changer la durée pendant la course.' };
     }
     if (typeof durationRaw !== 'number' || !ALLOWED_ROOM_DURATIONS.includes(durationRaw as RoomDurationMinutes)) {
-      return { ok: false, error: 'Durée invalide (choisissez 2, 3, 4 ou 5 minutes).' };
+      return { ok: false, error: 'Durée invalide (choisissez 1, 2, 3, 4 ou 5 minutes).' };
     }
 
     room.durationMinutes = durationRaw as RoomDurationMinutes;
@@ -348,7 +346,7 @@ export class RoomManager {
     if (room.players.length < MIN_START_PLAYERS) {
       return {
         ok: false,
-        error: `Minimum ${MIN_START_PLAYERS} joueurs requis pour démarrer (${room.players.length}/${MAX_ROOM_PLAYERS}).`,
+        error: `Minimum ${MIN_START_PLAYERS} joueurs requis pour démarrer (${room.players.length} présent).`,
       };
     }
     if (room.phase === 'racing') {
@@ -457,18 +455,78 @@ export class RoomManager {
     return room;
   }
 
+  public recordSpikeHit(attackerId: string, targetPlayerId: string): InternalRoom | undefined {
+    return this.recordBombHit(attackerId, targetPlayerId);
+  }
+
+  public joinMatchmaking(
+    clientId: string,
+    appearanceRaw: Partial<OnlinePlayerAppearance> | undefined,
+    durationRaw: unknown,
+    nowMs: number = Date.now()
+  ): { room: InternalRoom; autoStarted: boolean } {
+    const existingRoom = this.getRoomForClient(clientId);
+    if (existingRoom && existingRoom.isMatchmaking && existingRoom.phase === 'lobby') {
+      const p = existingRoom.players.find((pl) => pl.id === clientId);
+      if (p) p.appearance = sanitizeAppearance(appearanceRaw);
+      const autoStarted = existingRoom.players.length >= MIN_START_PLAYERS;
+      if (autoStarted) {
+        this.startRace(existingRoom.hostId, nowMs);
+      }
+      return { room: existingRoom, autoStarted };
+    }
+
+    const openMatchRoom = [...this.rooms.values()].find(
+      (r) => r.isMatchmaking && r.phase === 'lobby'
+    );
+
+    if (openMatchRoom) {
+      this.joinRoom(clientId, openMatchRoom.code, appearanceRaw, nowMs);
+      const autoStarted = openMatchRoom.players.length >= MIN_START_PLAYERS;
+      if (autoStarted) {
+        this.startRace(openMatchRoom.hostId, nowMs);
+      }
+      return { room: openMatchRoom, autoStarted };
+    }
+
+    const created = this.createRoom(clientId, appearanceRaw, durationRaw ?? 1, nowMs);
+    created.room.isMatchmaking = true;
+    return { room: created.room, autoStarted: false };
+  }
+
+  public leaveMatchmaking(clientId: string, nowMs: number = Date.now()): { leftRoom?: InternalRoom } {
+    const room = this.getRoomForClient(clientId);
+    if (!room || !room.isMatchmaking) return {};
+    const { leftRoom } = this.leaveRoom(clientId, nowMs);
+    return { leftRoom };
+  }
+
   public computeStandings(room: InternalRoom): OnlineStandingEntry[] {
     const sorted = [...room.players].sort((a, b) => b.s - a.s);
-    return sorted.map((p, idx) => ({
-      playerId: p.id,
-      username: p.appearance.username,
-      position: idx + 1,
-      distanceMeters: Math.round(p.s),
-      topSpeedKmh: Math.round(p.topSpeedKmh),
-      bombsHit: p.bombsHit,
-      flagId: p.appearance.flagId,
-      colorHex: p.appearance.colorHex,
-    }));
+    return sorted.map((p, idx) => {
+      const position = idx + 1;
+      const pack =
+        position === 1
+          ? { name: 'Pack Or Royal', coins: 5000, diamonds: 25 }
+          : position === 2
+          ? { name: 'Pack Argent Luxe', coins: 3000, diamonds: 15 }
+          : position === 3
+          ? { name: 'Pack Bronze Élite', coins: 1800, diamonds: 8 }
+          : { name: 'Pack Participation', coins: 750, diamonds: 3 };
+      return {
+        playerId: p.id,
+        username: p.appearance.username,
+        position,
+        distanceMeters: Math.round(p.s),
+        topSpeedKmh: Math.round(p.topSpeedKmh),
+        bombsHit: p.bombsHit,
+        flagId: p.appearance.flagId,
+        colorHex: p.appearance.colorHex,
+        rewardPackName: pack.name,
+        rewardCoins: pack.coins,
+        rewardDiamonds: pack.diamonds,
+      };
+    });
   }
 
   public tickActiveRooms(nowMs: number = Date.now()): Array<{

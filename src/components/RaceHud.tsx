@@ -1,17 +1,20 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Pause, Play, Volume2, VolumeX, Settings, Shield, Zap, Feather } from 'lucide-react';
-import type { SpeedUnit } from '../game/settings';
-import type { GameMode } from '../game/profile';
+import React, { useRef, useState } from 'react';
 import {
-  INFINITY_AMP_X,
-  INFINITY_AMP_Y,
-  buildInfinitySvgPath,
-  createInfinityGestureState,
-  resetInfinityGesture,
-  sampleInfinityPoint,
-  stepInfinityGesture,
-  type InfinityGestureState,
-} from '../game/infinityControl';
+  Pause,
+  Volume2,
+  VolumeX,
+  Settings,
+  Shield,
+  Zap,
+  Feather,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  AlertTriangle,
+  Crosshair,
+} from 'lucide-react';
+import type { ControlMode, SpeedUnit } from '../game/settings';
+import type { GameMode } from '../game/profile';
 
 export interface HudDomRefs {
   positionText: HTMLSpanElement | null;
@@ -26,16 +29,12 @@ export interface HudDomRefs {
   shieldBanner: HTMLDivElement | null;
   speedBanner: HTMLDivElement | null;
   flightBanner: HTMLDivElement | null;
+  punctureBanner: HTMLDivElement | null;
+  spikeAmmoText: HTMLSpanElement | null;
+  spikeBtn: HTMLButtonElement | null;
   countdownOverlay: HTMLDivElement | null;
   countdownText: HTMLSpanElement | null;
-  infinityOrb: SVGGElement | null;
-  infinityTrail: SVGPolylineElement | null;
-  infinityActivePath: SVGPathElement | null;
-  infinityStatusText: HTMLSpanElement | null;
 }
-
-const INF_SCALE_X = 98 / INFINITY_AMP_X;
-const INF_SCALE_Y = 34 / INFINITY_AMP_Y;
 
 interface RaceHudProps {
   hudRefs: React.MutableRefObject<HudDomRefs>;
@@ -44,12 +43,15 @@ interface RaceHudProps {
   onlineRoomCode?: string | null;
   muted: boolean;
   speedUnit: SpeedUnit;
+  controlMode: ControlMode;
   onToggleMute: () => void;
   onPause: () => void;
   onOpenSettings: () => void;
+  onSteerChange: (axis: number) => void;
   onSliderInput: (normalized: number | null) => void;
   onRunChange: (active: boolean) => void;
   onBoostChange: (active: boolean) => void;
+  onDropSpike: () => void;
 }
 
 export function RaceHud({
@@ -59,219 +61,124 @@ export function RaceHud({
   onlineRoomCode,
   muted,
   speedUnit,
+  controlMode,
   onToggleMute,
   onPause,
   onOpenSettings,
+  onSteerChange,
   onSliderInput,
   onRunChange,
   onBoostChange,
+  onDropSpike,
 }: RaceHudProps) {
-  const padRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const draggingRef = useRef(false);
-  const gestureRef = useRef<InfinityGestureState>(createInfinityGestureState());
+  const [leftHeld, setLeftHeld] = useState(false);
+  const [rightHeld, setRightHeld] = useState(false);
   const [runPressed, setRunPressed] = useState(false);
+  const [nitroPressed, setNitroPressed] = useState(false);
+  const [wheelAngle, setWheelAngle] = useState(0);
+  const [sliderPos, setSliderPos] = useState(0);
 
-  const infinityPathD = useMemo(
-    () => buildInfinitySvgPath(INF_SCALE_X, INF_SCALE_Y),
-    []
-  );
+  const leftActiveRef = useRef(false);
+  const rightActiveRef = useRef(false);
+  const wheelDraggingRef = useRef(false);
+  const sliderDraggingRef = useRef(false);
 
-  const arrowMarkers = useMemo(() => {
-    const sampleAngles = [Math.PI * 0.28, Math.PI * 0.72, Math.PI * 1.28, Math.PI * 1.72];
-    return sampleAngles.map((angle, idx) => {
-      const p0 = sampleInfinityPoint(angle);
-      const p1 = sampleInfinityPoint(angle + 0.06);
-      const x0 = p0.nx * INF_SCALE_X;
-      const y0 = p0.ny * INF_SCALE_Y;
-      const x1 = p1.nx * INF_SCALE_X;
-      const y1 = p1.ny * INF_SCALE_Y;
-      const deg = (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI;
-      return { id: idx, x: x0, y: y0, deg };
-    });
-  }, []);
+  const syncAxis = () => {
+    const axis = (rightActiveRef.current ? 1 : 0) - (leftActiveRef.current ? 1 : 0);
+    onSteerChange(axis);
+  };
 
-  function getNormalizedFromPointer(clientX: number, clientY: number): { nx: number; ny: number } | null {
-    const svg = svgRef.current;
-    if (!svg) return null;
-    const ctm = svg.getScreenCTM();
-    if (ctm) {
-      const pt = svg.createSVGPoint();
-      pt.x = clientX;
-      pt.y = clientY;
-      const svgPt = pt.matrixTransform(ctm.inverse());
-      return { nx: svgPt.x / INF_SCALE_X, ny: svgPt.y / INF_SCALE_Y };
-    }
-    const rect = svg.getBoundingClientRect();
-    const vx = ((clientX - rect.left) / Math.max(1, rect.width)) * 240 - 120;
-    const vy = ((clientY - rect.top) / Math.max(1, rect.height)) * 96 - 48;
-    return { nx: vx / INF_SCALE_X, ny: vy / INF_SCALE_Y };
-  }
+  const handleLeft = (down: boolean) => {
+    leftActiveRef.current = down;
+    setLeftHeld(down);
+    syncAxis();
+  };
 
-  function applyInfinityVisuals(
-    vx: number,
-    vy: number,
-    state: InfinityGestureState,
-    statusLabel: string,
-    statusTone: 'idle' | 'ok' | 'warn'
-  ) {
-    const orb = hudRefs.current.infinityOrb;
-    if (orb) {
-      orb.setAttribute('transform', `translate(${vx.toFixed(1)}, ${vy.toFixed(1)})`);
-      const circle = orb.querySelector('circle');
-      if (circle) {
-        circle.setAttribute(
-          'stroke',
-          statusTone === 'warn'
-            ? 'rgba(251, 191, 36, 0.72)'
-            : statusTone === 'ok'
-            ? 'rgba(34, 211, 238, 0.80)'
-            : 'rgba(255, 255, 255, 0.68)'
-        );
-      }
-    }
-    const trail = hudRefs.current.infinityTrail;
-    if (trail) {
-      const pts = state.trail
-        .map((p) => `${(p.x * INF_SCALE_X).toFixed(1)},${(p.y * INF_SCALE_Y).toFixed(1)}`)
-        .join(' ');
-      trail.setAttribute('points', pts);
-      trail.setAttribute(
-        'stroke',
-        statusTone === 'warn' ? 'rgba(251, 191, 36, 0.62)' : 'rgba(56, 189, 248, 0.62)'
-      );
-    }
-    const activePath = hudRefs.current.infinityActivePath;
-    if (activePath) {
-      activePath.setAttribute(
-        'stroke',
-        statusTone === 'warn'
-          ? 'rgba(251, 191, 36, 0.50)'
-          : statusTone === 'ok'
-          ? 'rgba(34, 211, 238, 0.56)'
-          : 'rgba(226, 232, 240, 0.38)'
-      );
-    }
-    const label = hudRefs.current.infinityStatusText;
-    if (label) {
-      label.textContent = statusLabel;
-      label.style.color =
-        statusTone === 'warn'
-          ? 'rgba(252, 211, 77, 0.78)'
-          : statusTone === 'ok'
-          ? 'rgba(103, 232, 249, 0.76)'
-          : 'rgba(255, 255, 255, 0.65)';
-    }
-  }
+  const handleRight = (down: boolean) => {
+    rightActiveRef.current = down;
+    setRightHeld(down);
+    syncAxis();
+  };
 
-  function updateFromPointer(clientX: number, clientY: number, isDownEvent: boolean) {
-    const normPt = getNormalizedFromPointer(clientX, clientY);
-    if (!normPt) return;
+  const updateWheelFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / (rect.width * 0.45)));
+    setWheelAngle(dx * 58);
+    onSteerChange(dx);
+  };
 
-    const result = stepInfinityGesture(gestureRef.current, normPt.nx, normPt.ny, isDownEvent);
-    gestureRef.current = result.state;
-    onSliderInput(result.steerNormalized);
-
-    if (result.onTrack) {
-      applyInfinityVisuals(
-        result.curvePoint.nx * INF_SCALE_X,
-        result.curvePoint.ny * INF_SCALE_Y,
-        result.state,
-        result.steerNormalized !== null && Math.abs(result.steerNormalized) > 0.2
-          ? result.steerNormalized < 0
-            ? '∞ GAUCHE'
-            : '∞ DROITE'
-          : '∞ CENTRÉ',
-        'ok'
-      );
-    } else {
-      applyInfinityVisuals(
-        normPt.nx * INF_SCALE_X,
-        normPt.ny * INF_SCALE_Y,
-        result.state,
-        'SUIVEZ LE SIGNE ∞',
-        'warn'
-      );
-    }
-  }
-
-  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    draggingRef.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    updateFromPointer(e.clientX, e.clientY, true);
-  }
-
-  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draggingRef.current) return;
-    updateFromPointer(e.clientX, e.clientY, false);
-  }
-
-  function handlePointerUp() {
-    if (!draggingRef.current) return;
-    draggingRef.current = false;
-    gestureRef.current = resetInfinityGesture();
-    onSliderInput(null);
-    applyInfinityVisuals(0, 0, gestureRef.current, 'GLISSER EN ∞', 'idle');
-  }
+  const updateSliderFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const norm = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1));
+    setSliderPos(norm);
+    onSliderInput(norm);
+  };
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col justify-between pointer-events-none">
-      {/* Top Perimeter Telemetry Cluster */}
-      <div className="px-2.5 pt-2.5 flex items-start justify-between gap-1.5">
-        {/* Top-Left: Position + Level + Route Progress Line */}
-        <div className="flex flex-col gap-1.5 w-[116px]">
-          <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-2.5 py-1.5 shadow-lg">
-            <div className="flex items-center justify-between text-[9px] font-bold tracking-widest uppercase leading-none">
-              <span className="text-cyan-300">
-                {mode === 'timetrial' ? 'CHRONO' : mode === 'online' ? 'AMIS' : 'POSITION'}
-              </span>
-              <span className="text-amber-300 tabular-nums">
-                {mode === 'online' && onlineRoomCode ? onlineRoomCode : `NIV.${level}`}
-              </span>
-            </div>
-            <div className="flex items-baseline gap-0.5 mt-0.5">
-              <span
-                ref={(el) => {
-                  hudRefs.current.positionText = el;
-                }}
-                data-testid="hud-position"
-                className="text-[26px] font-black italic leading-none text-white tabular-nums"
-              >
-                {mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
-              </span>
-              <span
-                ref={(el) => {
-                  hudRefs.current.totalRacersText = el;
-                }}
-                className="text-sm font-bold italic text-cyan-300/90 tabular-nums"
-              >
-                /{mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}
-              </span>
-            </div>
+    <div className="absolute inset-0 z-20 flex flex-col justify-between pointer-events-none select-none">
+      {/* Compact 16:9 Landscape Top Telemetry Bar */}
+      <div className="px-3 pt-2 flex items-start justify-between gap-2">
+        {/* Top-Left: Position + Track Progress */}
+        <div className="flex items-center gap-2">
+          <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-3 py-1 shadow-lg flex items-baseline gap-1.5">
+            <span className="text-[8px] font-black tracking-widest uppercase text-cyan-300">
+              {mode === 'timetrial' ? 'CHRONO' : mode === 'online' ? 'POS' : 'POS'}
+            </span>
+            <span
+              ref={(el) => {
+                hudRefs.current.positionText = el;
+              }}
+              data-testid="hud-position"
+              className="text-[22px] font-black italic leading-none text-white tabular-nums"
+            >
+              {mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
+            </span>
+            <span
+              ref={(el) => {
+                hudRefs.current.totalRacersText = el;
+              }}
+              className="text-xs font-bold italic text-cyan-300/90 tabular-nums"
+            >
+              /{mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}
+            </span>
           </div>
 
-          {/* Horizontal Track Progress Line */}
-          <div className="relative h-3 flex items-center px-1">
-            <div className="w-2 h-2 rounded-full border border-white/80 bg-[#0c1526]" />
-            <div className="flex-1 h-[2px] bg-white/35 relative mx-0.5">
-              <div
+          <div className="hidden sm:flex flex-col gap-0.5 w-[108px]">
+            <div className="flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-amber-300">
+              <span>{mode === 'online' && onlineRoomCode ? onlineRoomCode : `NIV.${level}`}</span>
+              <span
                 ref={(el) => {
-                  hudRefs.current.progressDot = el;
+                  hudRefs.current.zoneLabelText = el;
                 }}
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-cyan-400 border border-white shadow-[0_0_8px_#38bdf8]"
-                style={{ left: '2%' }}
-              />
+                data-testid="hud-road-zone"
+                className="text-cyan-200 truncate max-w-[68px]"
+              >
+                Asphalt
+              </span>
             </div>
-            <div className="w-2 h-2 rounded-full border border-white/80 bg-[#0c1526]" />
+            <div className="relative h-2 flex items-center">
+              <div className="w-1.5 h-1.5 rounded-full border border-white/80 bg-[#0c1526]" />
+              <div className="flex-1 h-[2px] bg-white/35 relative mx-0.5">
+                <div
+                  ref={(el) => {
+                    hudRefs.current.progressDot = el;
+                  }}
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-400 border border-white shadow-[0_0_8px_#38bdf8]"
+                  style={{ left: '2%' }}
+                />
+              </div>
+              <div className="w-1.5 h-1.5 rounded-full border border-white/80 bg-[#0c1526]" />
+            </div>
           </div>
         </div>
 
-        {/* Top-Center: Race Timer + Collected Coins + Mini Buttons */}
-        <div className="flex flex-col items-center gap-1">
-          <div className="hud-skew-center bg-[#0c1526]/90 border-b-2 border-white/25 px-4 py-1 shadow-lg flex flex-col items-center">
+        {/* Top-Center: Race Timer + Coins + Compact Utility Controls */}
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <div className="hud-skew-center bg-[#0c1526]/90 border-b-2 border-white/25 px-3.5 py-0.5 shadow-lg flex items-center gap-2">
             {mode === 'online' && (
-              <span className="text-[8px] font-black uppercase tracking-widest text-amber-300 leading-none mb-0.5">
-                TEMPS RESTANT
+              <span className="text-[8px] font-black uppercase tracking-widest text-amber-300">
+                RESTE
               </span>
             )}
             <span
@@ -279,7 +186,7 @@ export function RaceHud({
                 hudRefs.current.timerText = el;
               }}
               data-testid="hud-timer"
-              className="text-[17px] font-extrabold italic tracking-wide text-white tabular-nums leading-tight"
+              className="text-[15px] font-extrabold italic tracking-wide text-white tabular-nums leading-tight"
             >
               00:00.00
             </span>
@@ -294,25 +201,13 @@ export function RaceHud({
                 hudRefs.current.coinsText = el;
               }}
               data-testid="hud-race-coins"
-              className="text-[11px] font-black text-amber-300 tabular-nums"
+              className="text-[10px] font-black text-amber-300 tabular-nums"
             >
               +0
             </span>
           </div>
 
-          <div className="px-2 py-0.5 rounded bg-[#0c1526]/85 border border-cyan-400/35 max-w-[146px]">
-            <span
-              ref={(el) => {
-                hudRefs.current.zoneLabelText = el;
-              }}
-              data-testid="hud-road-zone"
-              className="block truncate text-[9px] font-extrabold uppercase tracking-wider text-cyan-200"
-            >
-              Autoroute Asphalt
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1 pointer-events-auto">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               tabIndex={-1}
@@ -352,285 +247,317 @@ export function RaceHud({
           </div>
         </div>
 
-        {/* Top-Right: Speedometer + Nitro Boost Bar */}
-        <div className="flex flex-col items-end gap-1.5 w-[114px]">
-          <div className="hud-skew-right bg-[#0c1526]/88 border-r-2 border-cyan-400 px-2.5 py-1.5 text-right shadow-lg w-full">
-            <div
-              ref={(el) => {
-                hudRefs.current.speedText = el;
-              }}
-              data-testid="hud-speed"
-              className="text-[26px] font-black italic leading-none text-white tabular-nums"
-            >
-              {mode === 'online' ? '0' : '140'}
-            </div>
-            <div className="text-[9px] font-bold tracking-widest uppercase text-cyan-300 leading-none mt-0.5">
-              {speedUnit === 'mph' ? 'MPH' : 'KM/H'}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 w-full justify-end">
-            <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 shrink-0 text-cyan-400 fill-current" aria-hidden="true">
-              <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" />
-            </svg>
-            <div className="w-[82px] h-2.5 rounded-sm border border-cyan-300/60 bg-[#0b1322]/90 overflow-hidden skew-x-[-14deg]">
+        {/* Top-Right: Speedometer + Nitro Gauge */}
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
+            <Zap className="w-3.5 h-3.5 text-cyan-400 fill-cyan-400/40 shrink-0" />
+            <div className="w-[74px] h-2.5 rounded-sm border border-cyan-300/60 bg-[#0b1322]/90 overflow-hidden skew-x-[-14deg]">
               <div
                 ref={(el) => {
                   hudRefs.current.nitroBarFill = el;
                 }}
-                className="h-full bg-cyan-400 transition-none origin-left"
+                className="h-full bg-gradient-to-r from-cyan-400 via-sky-300 to-violet-400 transition-none origin-left"
                 style={{ width: '75%' }}
               />
             </div>
           </div>
+
+          <div className="hud-skew-right bg-[#0c1526]/88 border-r-2 border-cyan-400 px-3 py-1 text-right shadow-lg flex items-baseline gap-1">
+            <span
+              ref={(el) => {
+                hudRefs.current.speedText = el;
+              }}
+              data-testid="hud-speed"
+              className="text-[22px] font-black italic leading-none text-white tabular-nums"
+            >
+              {mode === 'online' ? '0' : '140'}
+            </span>
+            <span className="text-[8px] font-bold tracking-widest uppercase text-cyan-300">
+              {speedUnit === 'mph' ? 'MPH' : 'KM/H'}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* 3, 2, 1, GO! Starting Grid Overlay (cardless + semi-transparent) + Active Event Cues */}
-      <div className="flex flex-col items-center gap-2">
+      {/* Center Countdown & Active Event Cues */}
+      <div className="flex flex-col items-center gap-1.5">
         <div
           ref={(el) => {
             hudRefs.current.countdownOverlay = el;
           }}
           data-testid="race-countdown"
-          className="hidden pointer-events-none select-none flex items-center justify-center opacity-80"
+          className="hidden pointer-events-none select-none flex items-center justify-center opacity-85"
         >
           <span
             ref={(el) => {
               hudRefs.current.countdownText = el;
             }}
             data-testid="race-countdown-value"
-            className="text-7xl font-black italic tracking-wider text-amber-300/85 leading-none tabular-nums [text-shadow:0_6px_22px_rgba(0,0,0,0.92),0_1px_4px_rgba(0,0,0,0.95)]"
+            className="text-7xl font-black italic tracking-wider text-amber-300 leading-none tabular-nums [text-shadow:0_6px_22px_rgba(0,0,0,0.92)]"
           >
             3
           </span>
         </div>
 
-        <div
-          ref={(el) => {
-            hudRefs.current.flightBanner = el;
-          }}
-          data-testid="flight-banner"
-          className="hidden flex items-center gap-1.5 px-3 py-0.5 rounded bg-sky-500/90 border border-amber-200 text-[10px] font-black tracking-widest uppercase text-slate-950 shadow"
-        >
-          <Feather className="w-3 h-3" />
-          <span>ENVOL · VOLANT</span>
-        </div>
+        <div className="flex items-center gap-1.5 flex-wrap justify-center">
+          <div
+            ref={(el) => {
+              hudRefs.current.flightBanner = el;
+            }}
+            data-testid="flight-banner"
+            className="hidden flex items-center gap-1 px-2.5 py-0.5 rounded bg-sky-500/90 border border-amber-200 text-[9px] font-black tracking-widest uppercase text-slate-950 shadow"
+          >
+            <Feather className="w-3 h-3" />
+            <span>ENVOL · VOLANT</span>
+          </div>
 
-        <div
-          ref={(el) => {
-            hudRefs.current.shieldBanner = el;
-          }}
-          className="hidden flex items-center gap-1.5 px-3 py-0.5 rounded bg-emerald-600/85 border border-emerald-300/80 text-[10px] font-extrabold tracking-widest uppercase text-white shadow"
-        >
-          <Shield className="w-3 h-3" />
-          <span>Bouclier Actif</span>
-        </div>
-        <div
-          ref={(el) => {
-            hudRefs.current.speedBanner = el;
-          }}
-          className="hidden flex items-center gap-1.5 px-3 py-0.5 rounded bg-lime-500/90 border border-lime-200 text-[10px] font-black tracking-widest uppercase text-slate-950 shadow"
-        >
-          <Zap className="w-3 h-3" />
-          <span>Vitesse Turbo !</span>
-        </div>
-        <div
-          ref={(el) => {
-            hudRefs.current.draftBanner = el;
-          }}
-          className="hidden px-3 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/60 text-[10px] font-extrabold tracking-widest uppercase text-cyan-200"
-        >
-          Aspiration +Nitro
+          <div
+            ref={(el) => {
+              hudRefs.current.punctureBanner = el;
+            }}
+            data-testid="puncture-banner"
+            className="hidden flex items-center gap-1 px-2.5 py-0.5 rounded bg-rose-600/90 border border-rose-200 text-[9px] font-black tracking-widest uppercase text-white shadow"
+          >
+            <AlertTriangle className="w-3 h-3" />
+            <span>PNEU CREVÉ !</span>
+          </div>
+
+          <div
+            ref={(el) => {
+              hudRefs.current.shieldBanner = el;
+            }}
+            className="hidden flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-600/85 border border-emerald-300/80 text-[9px] font-extrabold tracking-widest uppercase text-white shadow"
+          >
+            <Shield className="w-3 h-3" />
+            <span>Bouclier Actif</span>
+          </div>
+          <div
+            ref={(el) => {
+              hudRefs.current.speedBanner = el;
+            }}
+            className="hidden flex items-center gap-1 px-2.5 py-0.5 rounded bg-lime-500/90 border border-lime-200 text-[9px] font-black tracking-widest uppercase text-slate-950 shadow"
+          >
+            <Zap className="w-3 h-3" />
+            <span>Turbo !</span>
+          </div>
+          <div
+            ref={(el) => {
+              hudRefs.current.draftBanner = el;
+            }}
+            className="hidden px-2.5 py-0.5 rounded bg-cyan-500/30 border border-cyan-300/60 text-[9px] font-extrabold tracking-widest uppercase text-cyan-200"
+          >
+            Aspiration +Nitro
+          </div>
         </div>
       </div>
 
-      {/* Bottom Steering Dock: Nitro + Courir (Online only) + Infinity Sign (∞) Gesture Pad */}
-      <div className="px-3.5 safe-bottom-dock flex flex-col items-center gap-2">
-        <div
-          className={`w-full flex items-center gap-2 px-1 ${
-            mode === 'online' ? 'justify-between' : 'justify-end'
-          }`}
-        >
-          <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto">
-            <button
-              type="button"
-              tabIndex={-1}
-              onPointerDown={() => onBoostChange(true)}
-              onPointerUp={() => onBoostChange(false)}
-              onPointerCancel={() => onBoostChange(false)}
-              onPointerLeave={() => onBoostChange(false)}
-              aria-label="Activer le Nitro"
-              className="px-3.5 py-2 rounded-lg bg-[#06b6d4] hover:bg-[#22d3ee] active:scale-95 text-[#020617] border border-[#a5f3fc] font-black italic text-[11px] tracking-wider uppercase shadow-md cursor-pointer"
-            >
-              NITRO
-            </button>
-          </div>
-
-          {mode === 'online' && (
-            <button
-              type="button"
-              data-testid="online-run-btn"
-              tabIndex={-1}
+      {/* Bottom Side Controls ("en Côte"): Left (< > / Volant / Glisser) | Right (Pointe + Nitro + Accélérer) */}
+      <div className="px-3.5 pb-3 safe-bottom-dock flex items-end justify-between gap-3">
+        {/* LEFT SIDE: Steering Controls according to user preference */}
+        <div className="pointer-events-auto flex items-center gap-2 touch-none">
+          {controlMode === 'wheel' ? (
+            <div
+              data-testid="wheel-steer-control"
               onPointerDown={(e) => {
-                e.preventDefault();
-                setRunPressed(true);
-                onRunChange(true);
+                wheelDraggingRef.current = true;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateWheelFromEvent(e);
+              }}
+              onPointerMove={(e) => {
+                if (wheelDraggingRef.current) updateWheelFromEvent(e);
               }}
               onPointerUp={() => {
-                setRunPressed(false);
-                onRunChange(false);
+                wheelDraggingRef.current = false;
+                setWheelAngle(0);
+                onSteerChange(0);
               }}
               onPointerCancel={() => {
-                setRunPressed(false);
-                onRunChange(false);
+                wheelDraggingRef.current = false;
+                setWheelAngle(0);
+                onSteerChange(0);
               }}
-              onPointerLeave={() => {
-                setRunPressed(false);
-                onRunChange(false);
-              }}
-              aria-label="Appuyer pour courir"
-              className={`pointer-events-auto relative z-10 touch-none select-none opacity-100 visible flex items-center gap-1.5 px-5 py-2.5 rounded-xl font-black italic text-xs tracking-wider uppercase transition-transform cursor-pointer ${
-                runPressed ? 'btn-courir-solid-active scale-95' : 'btn-courir-solid'
-              }`}
+              aria-label="Volant tactile"
+              className="w-24 h-24 rounded-full border-4 border-cyan-300/75 bg-[#0a1222]/75 shadow-xl flex items-center justify-center cursor-grab active:cursor-grabbing"
+              style={{ transform: `rotate(${wheelAngle}deg)` }}
             >
-              <Play className="w-4 h-4 fill-[#020617] text-[#020617] shrink-0" />
-              <span className="text-[#020617]">COURIR</span>
-            </button>
+              <div className="w-full h-2.5 bg-cyan-300/60 rounded-full flex items-center justify-center">
+                <div className="w-6 h-6 rounded-full bg-amber-400 border-2 border-white shadow" />
+              </div>
+            </div>
+          ) : controlMode === 'slider' ? (
+            <div
+              data-testid="slider-steer-control"
+              onPointerDown={(e) => {
+                sliderDraggingRef.current = true;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateSliderFromEvent(e);
+              }}
+              onPointerMove={(e) => {
+                if (sliderDraggingRef.current) updateSliderFromEvent(e);
+              }}
+              onPointerUp={() => {
+                sliderDraggingRef.current = false;
+                setSliderPos(0);
+                onSliderInput(null);
+              }}
+              onPointerCancel={() => {
+                sliderDraggingRef.current = false;
+                setSliderPos(0);
+                onSliderInput(null);
+              }}
+              aria-label="Barre de direction"
+              className="relative w-36 h-12 rounded-full bg-[#0a1222]/80 border-2 border-cyan-300/65 flex items-center px-2 cursor-ew-resize"
+            >
+              <div className="w-full h-1 rounded-full bg-white/25" />
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 rounded-full bg-cyan-400 border-2 border-white shadow-lg flex items-center justify-between px-1"
+                style={{ left: `${50 + sliderPos * 38}%` }}
+              >
+                <ChevronLeft className="w-3.5 h-3.5 text-slate-950" />
+                <ChevronRight className="w-3.5 h-3.5 text-slate-950" />
+              </div>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-testid="steer-left-btn"
+                tabIndex={-1}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  handleLeft(true);
+                }}
+                onPointerUp={() => handleLeft(false)}
+                onPointerCancel={() => handleLeft(false)}
+                onPointerLeave={() => handleLeft(false)}
+                aria-label="Tourner à gauche"
+                className={`btn-steer-solid w-16 h-14 rounded-2xl flex items-center justify-center transition-transform cursor-pointer ${
+                  leftHeld ? 'scale-95 bg-cyan-400 text-slate-950' : ''
+                }`}
+              >
+                <ChevronLeft className="w-8 h-8 stroke-[3]" />
+              </button>
+              <button
+                type="button"
+                data-testid="steer-right-btn"
+                tabIndex={-1}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  handleRight(true);
+                }}
+                onPointerUp={() => handleRight(false)}
+                onPointerCancel={() => handleRight(false)}
+                onPointerLeave={() => handleRight(false)}
+                aria-label="Tourner à droite"
+                className={`btn-steer-solid w-16 h-14 rounded-2xl flex items-center justify-center transition-transform cursor-pointer ${
+                  rightHeld ? 'scale-95 bg-cyan-400 text-slate-950' : ''
+                }`}
+              >
+                <ChevronRight className="w-8 h-8 stroke-[3]" />
+              </button>
+            </>
           )}
         </div>
 
-        {/* Cardless Low-Opacity Infinity Sign (∞) Gesture Steering Zone */}
-        <div
-          ref={padRef}
-          data-testid="infinity-steering-pad"
-          role="application"
-          aria-label="Zone de conduite en signe infini"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          className="pointer-events-auto relative w-full h-[108px] bg-transparent border-0 shadow-none cursor-crosshair touch-none select-none overflow-hidden flex flex-col items-center pt-1 pb-0.5 px-1"
-        >
-          {/* Subtle Header Label (no box, low opacity) */}
-          <span
+        {/* RIGHT SIDE: Small Round Pointe (Rear Spike) + Nitro + Side Accélérer */}
+        <div className="pointer-events-auto flex items-end gap-2 touch-none">
+          {/* Small Round Rear Spike Button ("Pointe") */}
+          <button
             ref={(el) => {
-              hudRefs.current.infinityStatusText = el;
+              hudRefs.current.spikeBtn = el;
             }}
-            data-testid="infinity-status-text"
-            className="shrink-0 text-[9px] font-black uppercase tracking-[0.2em] text-white/65 [text-shadow:0_1px_6px_rgba(0,0,0,0.9)] leading-none mb-0.5 pointer-events-none"
+            type="button"
+            data-testid="spike-btn"
+            tabIndex={-1}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onDropSpike();
+            }}
+            aria-label="Lancer une pointe à l’arrière pour crever les pneus adverses"
+            title="Pointe arrière (crever pneus adverses)"
+            className="btn-spike-solid relative w-12 h-12 rounded-full flex flex-col items-center justify-center active:scale-90 transition-transform cursor-pointer shrink-0"
           >
-            GLISSER EN ∞
-          </span>
+            <Crosshair className="w-5 h-5" />
+            <span
+              ref={(el) => {
+                hudRefs.current.spikeAmmoText = el;
+              }}
+              data-testid="spike-ammo-count"
+              className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 border border-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums"
+            >
+              3
+            </span>
+          </button>
 
-          <svg
-            ref={svgRef}
-            viewBox="-122 -50 244 100"
-            preserveAspectRatio="xMidYMid meet"
-            className="w-full flex-1 min-h-0 pointer-events-none"
+          {/* Nitro Button */}
+          <button
+            type="button"
+            data-testid="nitro-btn"
+            tabIndex={-1}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setNitroPressed(true);
+              onBoostChange(true);
+            }}
+            onPointerUp={() => {
+              setNitroPressed(false);
+              onBoostChange(false);
+            }}
+            onPointerCancel={() => {
+              setNitroPressed(false);
+              onBoostChange(false);
+            }}
+            onPointerLeave={() => {
+              setNitroPressed(false);
+              onBoostChange(false);
+            }}
+            aria-label="Activer le Nitro"
+            className={`px-3.5 h-12 rounded-xl border-2 font-black italic text-[11px] tracking-wider uppercase flex items-center gap-1 shadow-lg transition-transform cursor-pointer shrink-0 ${
+              nitroPressed
+                ? 'bg-violet-400 border-white text-slate-950 scale-95 shadow-[0_0_24px_rgba(139,92,246,0.9)]'
+                : 'bg-gradient-to-t from-violet-600 via-cyan-500 to-sky-300 border-cyan-100 text-slate-950'
+            }`}
           >
-            {/* Subtle dark halo for contrast on bright car paint */}
-            <path
-              d={infinityPathD}
-              fill="none"
-              stroke="rgba(2, 6, 23, 0.34)"
-              strokeWidth="9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <Flame className="w-4 h-4 fill-current shrink-0" />
+            <span>NITRO</span>
+          </button>
 
-            {/* Low-opacity ∞ guide rail */}
-            <path
-              ref={(el) => {
-                hudRefs.current.infinityActivePath = el;
-              }}
-              d={infinityPathD}
-              fill="none"
-              stroke="rgba(226, 232, 240, 0.38)"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-
-            {/* Faint dashed centerline inside ∞ */}
-            <path
-              d={infinityPathD}
-              fill="none"
-              stroke="rgba(255, 255, 255, 0.24)"
-              strokeWidth="1"
-              strokeDasharray="4 6"
-            />
-
-            {/* Subtle directional chevrons along the ∞ loops */}
-            {arrowMarkers.map((m) => (
-              <g key={m.id} transform={`translate(${m.x.toFixed(1)}, ${m.y.toFixed(1)}) rotate(${m.deg.toFixed(1)})`}>
-                <path
-                  d="M -3 -3 L 3 0 L -3 3"
-                  fill="none"
-                  stroke="rgba(255, 255, 255, 0.55)"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </g>
-            ))}
-
-            {/* Faint Left / Right loop labels */}
-            <text
-              x="-60"
-              y="4"
-              textAnchor="middle"
-              fill="rgba(255, 255, 255, 0.52)"
-              fontSize="10"
-              fontWeight="900"
-              fontStyle="italic"
-            >
-              G
-            </text>
-            <text
-              x="60"
-              y="4"
-              textAnchor="middle"
-              fill="rgba(255, 255, 255, 0.52)"
-              fontSize="10"
-              fontWeight="900"
-              fontStyle="italic"
-            >
-              D
-            </text>
-
-            {/* Subtle live finger trail */}
-            <polyline
-              ref={(el) => {
-                hudRefs.current.infinityTrail = el;
-              }}
-              points=""
-              fill="none"
-              stroke="rgba(56, 189, 248, 0.62)"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity="0.78"
-            />
-
-            {/* Semi-transparent sliding puck */}
-            <g
-              ref={(el) => {
-                hudRefs.current.infinityOrb = el;
-              }}
-              transform="translate(0, 0)"
-            >
-              <circle
-                cx="0"
-                cy="0"
-                r="9.5"
-                fill="rgba(15, 23, 42, 0.34)"
-                stroke="rgba(255, 255, 255, 0.68)"
-                strokeWidth="2.2"
-              />
-              <circle cx="0" cy="0" r="3.4" fill="rgba(56, 189, 248, 0.85)" />
-            </g>
-          </svg>
+          {/* Side Accélérer Button (Required to start/move in online mode; extra boost in solo) */}
+          <button
+            type="button"
+            data-testid={mode === 'online' ? 'online-run-btn' : 'accelerate-btn'}
+            tabIndex={-1}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setRunPressed(true);
+              onRunChange(true);
+            }}
+            onPointerUp={() => {
+              setRunPressed(false);
+              onRunChange(false);
+            }}
+            onPointerCancel={() => {
+              setRunPressed(false);
+              onRunChange(false);
+            }}
+            onPointerLeave={() => {
+              setRunPressed(false);
+              onRunChange(false);
+            }}
+            aria-label="Accélérer"
+            className={`relative z-10 opacity-100 visible h-16 px-5 rounded-2xl font-black italic text-xs tracking-wider uppercase flex flex-col items-center justify-center transition-transform cursor-pointer shrink-0 ${
+              runPressed ? 'btn-courir-solid-active scale-95' : 'btn-courir-solid'
+            }`}
+          >
+            <Zap className="w-5 h-5 fill-[#020617] text-[#020617] shrink-0" />
+            <span className="text-[#020617] leading-none mt-0.5">
+              {mode === 'online' ? 'ACCÉLÉRER' : 'ACCÉLÉRER'}
+            </span>
+          </button>
         </div>
       </div>
     </div>

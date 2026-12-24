@@ -22,19 +22,20 @@ const BASE_APPEARANCE = {
   customTextColor: '#ffffff',
 };
 
-test('RoomManager creates rooms with unique code, enforces 2-5 min duration, and gates start at >= 2 players', () => {
+test('RoomManager creates rooms with unique code, enforces 1-5 min duration, and gates start at >= 2 players', () => {
   const mgr = new RoomManager();
-  assert.deepEqual(ALLOWED_ROOM_DURATIONS, [2, 3, 4, 5]);
-  assert.equal(MAX_ROOM_PLAYERS, 5);
+  assert.deepEqual(ALLOWED_ROOM_DURATIONS, [1, 2, 3, 4, 5]);
+  assert.equal(MAX_ROOM_PLAYERS, 999);
   assert.equal(MIN_START_PLAYERS, 2);
+  assert.equal(sanitizeDurationMinutes(1), 1);
   assert.equal(sanitizeDurationMinutes(4), 4);
   assert.equal(sanitizeDurationMinutes(99), 2);
   assert.equal(normalizeRoomCode(' a7k-9p2 '), 'A7K9P2');
 
-  const created = mgr.createRoom('host-1', { ...BASE_APPEARANCE, username: 'ALPHA' }, 3, 1000);
+  const created = mgr.createRoom('host-1', { ...BASE_APPEARANCE, username: 'ALPHA' }, 1, 1000);
   const code = created.room.code;
   assert.equal(code.length, 6);
-  assert.equal(created.room.durationMinutes, 3);
+  assert.equal(created.room.durationMinutes, 1);
   assert.equal(created.room.players.length, 1);
 
   // Host alone CANNOT start (< 2 players)
@@ -52,42 +53,41 @@ test('RoomManager creates rooms with unique code, enforces 2-5 min duration, and
   const nonHostStart = mgr.startRace('friend-2', 3000);
   assert.equal(nonHostStart.ok, false);
 
-  // Host CAN update duration to 5 min
-  const hostDur = mgr.setRoomDuration('host-1', 5);
+  // Host CAN update duration to 1 min
+  const hostDur = mgr.setRoomDuration('host-1', 1);
   assert.equal(hostDur.ok, true);
-  if (hostDur.ok) assert.equal(hostDur.room.durationMinutes, 5);
+  if (hostDur.ok) assert.equal(hostDur.room.durationMinutes, 1);
 
   // Host CAN start when >= 2 players are in the room
   const started = mgr.startRace('host-1', 4000);
   assert.equal(started.ok, true);
   if (started.ok) {
     assert.equal(started.room.phase, 'racing');
-    assert.equal(started.room.raceEndAtMs - started.room.raceStartAtMs, 5 * 60_000);
+    assert.equal(started.room.raceEndAtMs - started.room.raceStartAtMs, 60_000);
   }
 });
 
-test('RoomManager caps rooms strictly at 5 human players and computes distance standings', () => {
+test('RoomManager allows unlimited (>5) players with staggered starting grid and awards ranking coin packs', () => {
   const mgr = new RoomManager();
-  const created = mgr.createRoom('p1', { ...BASE_APPEARANCE, username: 'P1' }, 2, 1000);
+  const created = mgr.createRoom('p1', { ...BASE_APPEARANCE, username: 'P1' }, 1, 1000);
   const code = created.room.code;
 
-  for (const id of ['p2', 'p3', 'p4', 'p5']) {
+  for (const id of ['p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8']) {
     const res = mgr.joinRoom(id, code, { ...BASE_APPEARANCE, username: id.toUpperCase() }, 1200);
     assert.equal(res.ok, true);
   }
-  assert.equal(created.room.players.length, 5);
+  assert.equal(created.room.players.length, 8, 'more than 5 players can join the same lobby');
 
-  // 6th player is rejected
-  const p6 = mgr.joinRoom('p6', code, { ...BASE_APPEARANCE, username: 'P6' }, 1300);
-  assert.equal(p6.ok, false);
-
-  // Start race at t=2000 (countdown 3s -> raceStart=5000, raceEnd=125000)
+  // Start race at t=2000 (countdown 3s -> raceStart=5000, raceEnd=65000)
   const started = mgr.startRace('p1', 2000);
   assert.equal(started.ok, true);
   if (started.ok) {
-    for (const pl of started.room.players) {
-      assert.equal(pl.s, 22, 'every online racer starts on the exact same starting line');
-    }
+    assert.equal(started.room.players.length, 8);
+    // First row (slots 0..4) share the front line s = 22
+    assert.equal(started.room.players[0].s, 22);
+    assert.equal(started.room.players[4].s, 22);
+    // Second row (slots 5..7) starts neatly staggered behind
+    assert.ok(started.room.players[5].s < 22);
   }
 
   mgr.applyTelemetry('p1', {
@@ -118,12 +118,47 @@ test('RoomManager caps rooms strictly at 5 human players and computes distance s
     flying: false,
     topSpeedKmh: 280,
   });
+  mgr.applyTelemetry('p3', {
+    s: 1350,
+    laneX: -1.0,
+    speedMps: 70,
+    steerAngle: 0,
+    bodyRoll: 0,
+    isBoosting: false,
+    shieldActive: false,
+    speedBoostActive: false,
+    stunned: false,
+    exploded: false,
+    flying: false,
+    topSpeedKmh: 260,
+  });
 
-  const updates = mgr.tickActiveRooms(126_000);
+  mgr.recordSpikeHit('p2', 'p1');
+
+  const updates = mgr.tickActiveRooms(66_000);
   assert.equal(updates.length, 1);
   assert.equal(updates[0].justFinished, true);
-  assert.equal(updates[0].standings?.[0].playerId, 'p2');
-  assert.equal(updates[0].standings?.[0].position, 1);
-  assert.equal(updates[0].standings?.[1].playerId, 'p1');
-  assert.equal(updates[0].standings?.[1].position, 2);
+  const standings = updates[0].standings ?? [];
+  assert.equal(standings[0].playerId, 'p2');
+  assert.equal(standings[0].position, 1);
+  assert.equal(standings[0].rewardPackName, 'Pack Or Royal');
+  assert.equal(standings[0].rewardCoins, 5000);
+  assert.equal(standings[1].playerId, 'p3');
+  assert.equal(standings[1].rewardPackName, 'Pack Argent Luxe');
+  assert.equal(standings[2].playerId, 'p1');
+  assert.equal(standings[2].rewardPackName, 'Pack Bronze Élite');
+  assert.equal(standings[3].rewardPackName, 'Pack Participation');
+});
+
+test('RoomManager simultaneous matchmaking pairs two waiting players and starts race automatically', () => {
+  const mgr = new RoomManager();
+  const q1 = mgr.joinMatchmaking('q1', { ...BASE_APPEARANCE, username: 'SEARCH1' }, 1, 1000);
+  assert.equal(q1.autoStarted, false);
+  assert.equal(q1.room.players.length, 1);
+
+  const q2 = mgr.joinMatchmaking('q2', { ...BASE_APPEARANCE, username: 'SEARCH2' }, 1, 1500);
+  assert.equal(q2.autoStarted, true);
+  assert.equal(q2.room.phase, 'racing');
+  assert.equal(q2.room.players.length, 2);
+  assert.equal(q2.room.durationMinutes, 1);
 });

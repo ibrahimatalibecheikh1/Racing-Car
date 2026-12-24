@@ -1,12 +1,14 @@
 export type SoundtrackMood = 'synthwave' | 'turbo' | 'nocturne';
 export type SteeringSensitivity = 'low' | 'normal' | 'high';
 export type SpeedUnit = 'kmh' | 'mph';
+export type ControlMode = 'buttons' | 'wheel' | 'slider';
 
 export interface GameSettings {
   musicVolume: number; // 0..1
   sfxVolume: number; // 0..1
   soundtrackMood: SoundtrackMood;
   steeringSensitivity: SteeringSensitivity;
+  controlMode: ControlMode;
   cameraShake: boolean;
   speedUnit: SpeedUnit;
   carColorHex: number;
@@ -25,6 +27,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   sfxVolume: 0.85,
   soundtrackMood: 'synthwave',
   steeringSensitivity: 'normal',
+  controlMode: 'buttons',
   cameraShake: true,
   speedUnit: 'kmh',
   carColorHex: 0xb80e2a,
@@ -48,6 +51,11 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
       ? raw.steeringSensitivity
       : DEFAULT_SETTINGS.steeringSensitivity;
 
+  const validControl: ControlMode =
+    raw.controlMode === 'buttons' || raw.controlMode === 'wheel' || raw.controlMode === 'slider'
+      ? raw.controlMode
+      : DEFAULT_SETTINGS.controlMode;
+
   const validUnit: SpeedUnit =
     raw.speedUnit === 'kmh' || raw.speedUnit === 'mph' ? raw.speedUnit : DEFAULT_SETTINGS.speedUnit;
 
@@ -60,6 +68,7 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
     sfxVolume: clamp01(raw.sfxVolume, DEFAULT_SETTINGS.sfxVolume),
     soundtrackMood: validMood,
     steeringSensitivity: validSens,
+    controlMode: validControl,
     cameraShake: typeof raw.cameraShake === 'boolean' ? raw.cameraShake : DEFAULT_SETTINGS.cameraShake,
     speedUnit: validUnit,
     carColorHex: validColor,

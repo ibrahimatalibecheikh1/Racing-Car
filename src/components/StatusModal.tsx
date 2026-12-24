@@ -71,13 +71,13 @@ export function StatusModal({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-center justify-center p-5 bg-black/75"
+      className="absolute inset-0 z-30 flex items-center justify-center p-3 bg-black/75"
       role="dialog"
       aria-modal="true"
       aria-labelledby="status-modal-title"
     >
       <div
-        className={`animate-modal-in relative overflow-hidden w-full max-w-[336px] rounded-2xl border bg-[#0b1222] p-5 text-slate-100 shadow-2xl ${
+        className={`animate-modal-in relative overflow-y-auto w-full max-w-[520px] max-h-[94%] rounded-2xl border bg-[#0b1222] p-4 text-slate-100 shadow-2xl ${
           isWinner ? 'border-amber-400/60 shadow-[0_0_40px_rgba(251,191,36,0.22)]' : 'border-cyan-400/35'
         }`}
       >
@@ -146,13 +146,13 @@ export function StatusModal({
             <>
               <div className="relative z-10 flex flex-col items-center text-center">
                 {isWinner ? (
-                  <div className="relative flex items-center justify-center w-20 h-20" data-testid="winner-trophy-stage">
+                  <div className="relative flex items-center justify-center w-14 h-14" data-testid="winner-trophy-stage">
                     <div
                       aria-hidden="true"
                       className="animate-victory-rays absolute inset-0 rounded-full opacity-45 bg-[conic-gradient(from_0deg,transparent_0deg_25deg,rgba(251,191,36,0.65)_25deg_45deg,transparent_45deg_90deg,rgba(56,189,248,0.45)_90deg_110deg,transparent_110deg_180deg,rgba(251,191,36,0.65)_180deg_200deg,transparent_200deg_270deg,rgba(56,189,248,0.45)_270deg_290deg,transparent_290deg_360deg)]"
                     />
-                    <div className="animate-victory-cup relative w-16 h-16 rounded-full flex items-center justify-center border-2 bg-amber-500/25 border-amber-300 text-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.55)]">
-                      <Trophy className="w-8 h-8 fill-amber-300/35" />
+                    <div className="animate-victory-cup relative w-12 h-12 rounded-full flex items-center justify-center border-2 bg-amber-500/25 border-amber-300 text-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.55)]">
+                      <Trophy className="w-6 h-6 fill-amber-300/35" />
                     </div>
                   </div>
                 ) : (
@@ -247,13 +247,26 @@ export function StatusModal({
                 )}
               </div>
 
+              {snapshot.mode === 'online' && snapshot.rewardPackName && (
+                <div
+                  data-testid="online-reward-pack-badge"
+                  className="mt-2 px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-300/60 text-center flex items-center justify-center gap-2 text-xs font-black text-amber-200"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>{snapshot.rewardPackName}</span>
+                  <span className="text-amber-300 tabular-nums">
+                    +{snapshot.rewardCoins.toLocaleString('fr-FR')} P · +{snapshot.rewardDiamonds} D
+                  </span>
+                </div>
+              )}
+
               {snapshot.mode === 'online' && snapshot.onlineStandings && (
                 <div
                   data-testid="online-standings-list"
-                  className="mt-3 rounded-xl bg-[#121c33] border border-cyan-400/30 p-2 flex flex-col gap-1 max-h-[128px] overflow-y-auto"
+                  className="mt-2 rounded-xl bg-[#121c33] border border-cyan-400/30 p-2 flex flex-col gap-1 max-h-[108px] overflow-y-auto"
                 >
                   <div className="text-[9px] font-black uppercase tracking-widest text-cyan-300 px-1">
-                    Classement de la salle
+                    Classement de la salle &amp; Packs pièces
                   </div>
                   {snapshot.onlineStandings.map((entry) => {
                     const colorCss = `#${entry.colorHex.toString(16).padStart(6, '0')}`;
@@ -276,9 +289,16 @@ export function StatusModal({
                           />
                           <span className="font-bold text-white truncate">{entry.username}</span>
                         </div>
-                        <span className="text-[11px] font-black text-cyan-300 tabular-nums shrink-0">
-                          {entry.distanceMeters} m
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {entry.rewardPackName && (
+                            <span className="text-[9px] font-black text-amber-300 bg-amber-400/15 border border-amber-300/35 px-1.5 py-0.5 rounded">
+                              {entry.rewardPackName}
+                            </span>
+                          )}
+                          <span className="text-[11px] font-black text-cyan-300 tabular-nums">
+                            {entry.distanceMeters} m
+                          </span>
+                        </div>
                       </div>
                     );
                   })}

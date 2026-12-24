@@ -568,22 +568,27 @@ test('online mode spawns only connected human friends (zero AI bots) and finaliz
   assert.equal(snap.onlineStandings?.length, 2);
 });
 
-test('5 animated drivers match exact EXP/prices, boost EXP, and online mode equalizes all cars', async () => {
+test('6 animated drivers include Andingla plus exact EXP/prices, boost EXP, and online mode equalizes all cars', async () => {
   const {
     CHARACTER_CATALOG,
     buyOrEquipCharacter,
     computeRaceExpEarned,
     getCarPerformanceStats,
+    getOnlineRankingRewardPack,
   } = await import('./profile');
 
-  assert.equal(CHARACTER_CATALOG.length, 5);
+  assert.equal(CHARACTER_CATALOG.length, 6);
+  const andingla = CHARACTER_CATALOG.find((c) => c.id === 'andingla');
   const cherif = CHARACTER_CATALOG.find((c) => c.id === 'cherif-kane');
   const abdou = CHARACTER_CATALOG.find((c) => c.id === 'abdou-faye');
   const ogo = CHARACTER_CATALOG.find((c) => c.id === 'ogo');
   const city = CHARACTER_CATALOG.find((c) => c.id === 'ndiaye-city');
   const nopp = CHARACTER_CATALOG.find((c) => c.id === 'ndiaye-nopp');
 
-  assert.ok(cherif && abdou && ogo && city && nopp);
+  assert.ok(andingla && cherif && abdou && ogo && city && nopp);
+  assert.equal(andingla.priceCoins, 0);
+  assert.equal(andingla.priceDiamonds, 0);
+  assert.equal(DEFAULT_PROFILE.equippedCharacterId, 'andingla');
   assert.equal(cherif.priceCoins, 35000);
   assert.equal(cherif.priceDiamonds, 1000);
   assert.equal(cherif.expIsMultiplier, true);
@@ -607,12 +612,19 @@ test('5 animated drivers match exact EXP/prices, boost EXP, and online mode equa
   assert.equal(res.profile.diamonds, 500);
   assert.equal(res.profile.equippedCharacterId, 'cherif-kane');
 
-  // EXP multiplier vs flat bonus
-  assert.equal(computeRaceExpEarned(1, 'solo', DEFAULT_PROFILE), 120);
+  // EXP multiplier vs flat bonus (stock profile with no driver equipped vs equipped drivers)
+  const noDriverProfile = { ...DEFAULT_PROFILE, equippedCharacterId: null };
+  assert.equal(computeRaceExpEarned(1, 'solo', noDriverProfile), 120);
   assert.equal(computeRaceExpEarned(1, 'solo', res.profile), 120_000);
   assert.equal(computeRaceExpEarned(1, 'solo', { ...DEFAULT_PROFILE, equippedCharacterId: 'abdou-faye' }), 620);
   assert.equal(computeRaceExpEarned(1, 'solo', { ...DEFAULT_PROFILE, equippedCharacterId: 'ogo' }), 470);
   assert.equal(computeRaceExpEarned(1, 'online', res.profile), 140);
+
+  // Online ranking coin reward packs
+  assert.equal(getOnlineRankingRewardPack(1).coins, 5000);
+  assert.equal(getOnlineRankingRewardPack(2).coins, 3000);
+  assert.equal(getOnlineRankingRewardPack(3).coins, 1800);
+  assert.equal(getOnlineRankingRewardPack(6).coins, 750);
 
   // Solo uses upgrades + character; Online forces 100% equal baseline stats
   const maxedProfile = {
@@ -628,7 +640,7 @@ test('5 animated drivers match exact EXP/prices, boost EXP, and online mode equa
   assert.deepEqual(onlineStatsMaxed, onlineStatsStock, 'online mode equalizes all cars');
 });
 
-test('track includes dirt dunes, 4 road zones, 4 obstacle variants, and max-1 volant flight', async () => {
+test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous animals, and ~30% multi-use volant', async () => {
   const { getRoadZoneAt } = await import('./trackMath');
 
   assert.equal(getRoadZoneAt(200), 'asphalt');
@@ -640,7 +652,10 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, and max-1 vo
   state.phase = 'playing';
 
   const volantCount = state.trackItems.filter((it) => it.kind === 'volant').length;
-  assert.ok(volantCount <= 1, 'volant flight pickup is very rare (max 1 per race)');
+  assert.ok(volantCount >= 3, 'volant flight pickup now spawns frequently (~30%)');
+
+  const animalItems = state.trackItems.filter((it) => it.kind === 'animal');
+  assert.ok(animalItems.length >= 3, 'track spawns dangerous crossing animals');
 
   const variants = new Set(
     state.trackItems
@@ -738,6 +753,80 @@ test('online mode requires holding Courir (runHeld) to start and move, while sol
   }
   assert.ok(soloState.racers[0].s > soloStartS + 15, 'solo mode continues auto-accelerating');
 });
+
+test('rear spike (pointe) punctures rival tires and dangerous animals disturb player', () => {
+  const state = createInitialRaceState(null, { mode: 'solo', countdownSec: 0, seed: 12 });
+  state.phase = 'playing';
+  state.trackItems = [];
+
+  const player = state.racers[0];
+  const rival = state.racers[1];
+  const startAmmo = state.spikeAmmo;
+  assert.equal(startAmmo, 3);
+
+  // Drop a spike behind the player
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+    dropSpikeJustPressed: true,
+  });
+  assert.equal(state.spikeAmmo, 2, 'dropping a spike consumes 1 ammo');
+  const activeSpike = state.spikes.find((sp) => sp.active);
+  assert.ok(activeSpike, 'active spike exists on track');
+
+  // Position rival right onto the spike
+  rival.s = activeSpike.s - 0.1;
+  rival.laneX = activeSpike.laneX;
+  rival.speedMps = 62;
+  rival.shieldTimer = 0;
+  rival.flightTimer = 0;
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.ok(rival.punctureTimer > 0, 'rival running over spike gets punctured tire');
+  assert.equal(activeSpike.active, false, 'spike is consumed on tire puncture');
+
+  // Place a dangerous animal directly in front of player
+  player.shieldTimer = 0;
+  player.flightTimer = 0;
+  player.obstacleHitCooldown = 0;
+  state.hitstopTimer = 0;
+  player.speedMps = 65;
+  state.trackItems = [
+    {
+      id: 500,
+      kind: 'animal',
+      animalVariant: 'lion',
+      s: player.s + 1.5,
+      laneX: player.laneX,
+      baseLaneX: player.laneX,
+      animalPhase: 0,
+      animalDir: 0,
+      collected: false,
+    },
+  ];
+  const beforeAnimalSpeed = player.speedMps;
+  stepRaceSimulation(state, 0.03, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.ok(player.speedMps < beforeAnimalSpeed, 'dangerous animal hit slows and disturbs car');
+  assert.ok(player.stunTimer > 0, 'dangerous animal hit stuns player briefly');
+});
+
+test('settings sanitization preserves valid controlMode and falls back to buttons', () => {
+  assert.equal(sanitizeSettings({ controlMode: 'wheel' }).controlMode, 'wheel');
+  assert.equal(sanitizeSettings({ controlMode: 'slider' }).controlMode, 'slider');
+  assert.equal(sanitizeSettings({ controlMode: 'infinity' as 'buttons' }).controlMode, 'buttons');
+});
+
 
 
 

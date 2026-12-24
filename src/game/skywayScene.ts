@@ -835,7 +835,8 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   obstacleTiresInst.frustumCulled = false;
   scene.add(obstacleTiresInst);
 
-  // Rare "Volant" Winged Flight Pickup
+  // Winged "Volant" Flight Pickup (now 30% across the track!)
+  const VOLANT_POOL_MAX = 24;
   const volantGeo = new THREE.BoxGeometry(1.75, 0.24, 0.72);
   const volantMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
@@ -844,7 +845,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     metalness: 0.85,
     roughness: 0.16,
   });
-  const volantInstanced = new THREE.InstancedMesh(volantGeo, volantMat, 8);
+  const volantInstanced = new THREE.InstancedMesh(volantGeo, volantMat, VOLANT_POOL_MAX);
   volantInstanced.frustumCulled = false;
   scene.add(volantInstanced);
 
@@ -902,6 +903,98 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   const nitroPadInstanced = new THREE.InstancedMesh(nitroPadGeo, nitroPadMat, ITEM_POOL_MAX);
   nitroPadInstanced.frustumCulled = false;
   scene.add(nitroPadInstanced);
+
+  // --- Dangerous Road Animals (Lion, Chameau, Phacochère) ---
+  const ANIMAL_POOL_MAX = 14;
+  const animalBodyGeo = new THREE.BoxGeometry(1.55, 0.86, 0.72);
+  const animalHeadGeo = new THREE.BoxGeometry(0.62, 0.56, 0.56);
+  const animalManeGeo = new THREE.BoxGeometry(0.55, 0.78, 0.78);
+  const animalHumpGeo = new THREE.SphereGeometry(0.42, 10, 8);
+  const animalLegGeo = new THREE.CylinderGeometry(0.11, 0.08, 0.88, 6);
+  const animalTuskGeo = new THREE.ConeGeometry(0.06, 0.34, 6);
+  animalTuskGeo.rotateZ(-Math.PI / 2);
+
+  const lionMat = new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.78, metalness: 0.05 });
+  const lionManeMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.88 });
+  const camelMat = new THREE.MeshStandardMaterial({ color: 0xc29563, roughness: 0.88 });
+  const warthogMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.85 });
+  const tuskMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.3 });
+
+  interface AnimalRig {
+    root: THREE.Group;
+    body: THREE.Mesh;
+    head: THREE.Mesh;
+    mane: THREE.Mesh;
+    hump: THREE.Mesh;
+    tuskL: THREE.Mesh;
+    tuskR: THREE.Mesh;
+    legs: THREE.Mesh[];
+  }
+
+  const animalRigs: AnimalRig[] = Array.from({ length: ANIMAL_POOL_MAX }, () => {
+    const root = new THREE.Group();
+    const body = new THREE.Mesh(animalBodyGeo, lionMat);
+    body.position.set(0, 1.0, 0);
+    body.castShadow = true;
+
+    const head = new THREE.Mesh(animalHeadGeo, lionMat);
+    head.position.set(0.95, 1.38, 0);
+
+    const mane = new THREE.Mesh(animalManeGeo, lionManeMat);
+    mane.position.set(0.72, 1.34, 0);
+
+    const hump = new THREE.Mesh(animalHumpGeo, camelMat);
+    hump.position.set(0, 1.56, 0);
+
+    const tuskL = new THREE.Mesh(animalTuskGeo, tuskMat);
+    tuskL.position.set(1.3, 1.24, -0.22);
+    const tuskR = new THREE.Mesh(animalTuskGeo, tuskMat);
+    tuskR.position.set(1.3, 1.24, 0.22);
+
+    const legCoords: Array<[number, number]> = [
+      [-0.52, -0.22],
+      [-0.52, 0.22],
+      [0.52, -0.22],
+      [0.52, 0.22],
+    ];
+    const legs = legCoords.map(([lx, lz]) => {
+      const leg = new THREE.Mesh(animalLegGeo, lionMat);
+      leg.position.set(lx, 0.44, lz);
+      root.add(leg);
+      return leg;
+    });
+
+    root.add(body, head, mane, hump, tuskL, tuskR);
+    root.visible = false;
+    scene.add(root);
+    return { root, body, head, mane, hump, tuskL, tuskR, legs };
+  });
+
+  // --- Rear Tire-Puncture Spike Traps ("Pointe") ---
+  const SPIKE_POOL_MAX = 16;
+  const spikeBarGeo = new THREE.BoxGeometry(2.2, 0.12, 0.34);
+  const spikeConeGeo = new THREE.ConeGeometry(0.11, 0.46, 6);
+  const spikeTipGeo = new THREE.SphereGeometry(0.06, 6, 6);
+  const spikeBarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.3 });
+  const spikeSteelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.94, roughness: 0.15 });
+  const spikeTipMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  const spikeRigs: THREE.Group[] = Array.from({ length: SPIKE_POOL_MAX }, () => {
+    const g = new THREE.Group();
+    const bar = new THREE.Mesh(spikeBarGeo, spikeBarMat);
+    bar.position.set(0, 0.06, 0);
+    g.add(bar);
+    for (const sx of [-0.88, -0.44, 0, 0.44, 0.88]) {
+      const cone = new THREE.Mesh(spikeConeGeo, spikeSteelMat);
+      cone.position.set(sx, 0.3, 0);
+      const tip = new THREE.Mesh(spikeTipGeo, spikeTipMat);
+      tip.position.set(sx, 0.52, 0);
+      g.add(cone, tip);
+    }
+    g.visible = false;
+    scene.add(g);
+    return g;
+  });
 
   // --- Roadside Cheering & Jumping 3D Spectators with Flags & User Name Placards ---
   const SPECTATOR_POOL_COUNT = 16;
@@ -1229,15 +1322,29 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       );
     }
 
-    // 1. Place racers (hide rival cars during Garage 360° showroom)
+    // 1. Place racers (hide rival cars during Garage 360° showroom; pool nearest 7 rivals if unlimited online room >8)
+    const visibleRacers: RacerState[] = [];
+    if (garageShowcaseEnabled) {
+      if (state.racers[state.playerIndex]) visibleRacers.push(state.racers[state.playerIndex]);
+    } else if (state.racers.length <= carRigs.length) {
+      visibleRacers.push(...state.racers);
+    } else {
+      visibleRacers.push(player);
+      const others = state.racers
+        .filter((_, idx) => idx !== state.playerIndex)
+        .sort((a, b) => Math.abs(a.s - player.s) - Math.abs(b.s - player.s))
+        .slice(0, carRigs.length - 1);
+      visibleRacers.push(...others);
+    }
+
     for (let i = 0; i < carRigs.length; i++) {
       const rig = carRigs[i];
-      if (i >= state.racers.length || (garageShowcaseEnabled && i !== state.playerIndex)) {
+      if (i >= visibleRacers.length) {
         rig.root.visible = false;
         continue;
       }
       rig.root.visible = true;
-      const r = state.racers[i];
+      const r = visibleRacers[i];
       sampleTrackAt(r.s, _sample);
 
       const wx = _sample.x + _sample.rx * r.laneX;
@@ -1260,6 +1367,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       if (r.hitFlashTimer > 0) {
         rig.bodyMaterial.emissive.setHex(0xffffff);
         rig.bodyMaterial.emissiveIntensity = 0.65;
+      } else if (r.punctureTimer > 0) {
+        rig.bodyMaterial.emissive.setHex(0xef4444);
+        rig.bodyMaterial.emissiveIntensity = 0.55;
       } else if (r.stunTimer > 0) {
         rig.bodyMaterial.emissive.setHex(0xff5500);
         rig.bodyMaterial.emissiveIntensity = 0.45;
@@ -1281,13 +1391,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         state.phase === 'playing' &&
         r.explodedTimer <= 0 &&
         (r.isPlayer ? state.isBoosting || r.speedBoostTimer > 0 || isFlying : r.speedBoostTimer > 0);
-      for (const flame of rig.nitroFlames) {
-        flame.visible = showFlame;
-        if (showFlame) {
-          const pulse = 0.85 + Math.sin(elapsedSec * 45) * 0.25;
-          flame.scale.set(1, pulse, 1);
-        }
-      }
+      rig.animateNitro(elapsedSec, showFlame, r.isPlayer && state.isBoosting ? 1.25 : 0.9);
 
       rig.animateEffects(
         elapsedSec,
@@ -1303,11 +1407,13 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       hideAllInstances(obstacleRockInst, ITEM_POOL_MAX);
       hideAllInstances(obstacleBarrelInst, ITEM_POOL_MAX);
       hideAllInstances(obstacleTiresInst, ITEM_POOL_MAX);
-      hideAllInstances(volantInstanced, 8);
+      hideAllInstances(volantInstanced, VOLANT_POOL_MAX);
       hideAllInstances(speedPadInstanced, ITEM_POOL_MAX);
       hideAllInstances(shieldInstanced, ITEM_POOL_MAX);
       hideAllInstances(coinInstanced, ITEM_POOL_MAX * 2);
       hideAllInstances(nitroPadInstanced, ITEM_POOL_MAX);
+      for (const a of animalRigs) a.root.visible = false;
+      for (const sp of spikeRigs) sp.visible = false;
     } else {
       let barIdx = 0;
       let rockIdx = 0;
@@ -1318,6 +1424,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       let shieldIdx = 0;
       let coinIdx = 0;
       let nitroIdx = 0;
+      let animalIdx = 0;
 
       for (let i = 0; i < state.trackItems.length; i++) {
         const item = state.trackItems[i];
@@ -1360,7 +1467,29 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
             _mat4.compose(_pos, _quat, _scale);
             obstacleBarrierInst.setMatrixAt(barIdx++, _mat4);
           }
-        } else if (item.kind === 'volant' && volantIdx < 8) {
+        } else if (item.kind === 'animal' && animalIdx < ANIMAL_POOL_MAX) {
+          const aRig = animalRigs[animalIdx++];
+          aRig.root.visible = true;
+          const variant = item.animalVariant ?? 'lion';
+          const mat = variant === 'camel' ? camelMat : variant === 'warthog' ? warthogMat : lionMat;
+          aRig.body.material = mat;
+          aRig.head.material = mat;
+          aRig.legs.forEach((lg) => {
+            lg.material = mat;
+          });
+          aRig.mane.visible = variant === 'lion';
+          aRig.hump.visible = variant === 'camel';
+          aRig.tuskL.visible = variant === 'warthog';
+          aRig.tuskR.visible = variant === 'warthog';
+          const sc = variant === 'camel' ? 1.25 : variant === 'warthog' ? 0.85 : 1.05;
+          aRig.root.scale.set(sc, sc, sc);
+          aRig.root.position.set(ix, iy + Math.abs(Math.sin(elapsedSec * 7 + item.id)) * 0.14, iz);
+          const dirSign = Math.cos(elapsedSec * 1.35 + (item.animalPhase ?? 0)) * (item.animalDir ?? 1) >= 0 ? 0 : Math.PI;
+          aRig.root.rotation.set(0, -_sample.heading + dirSign, 0);
+          aRig.legs.forEach((lg, lIdx) => {
+            lg.rotation.z = Math.sin(elapsedSec * 11 + lIdx * Math.PI * 0.5) * 0.38;
+          });
+        } else if (item.kind === 'volant' && volantIdx < VOLANT_POOL_MAX) {
           _pos.set(ix, iy + 1.05 + Math.sin(elapsedSec * 4.2) * 0.16, iz);
           _euler.set(0.18, elapsedSec * 2.5, Math.sin(elapsedSec * 3.5) * 0.15);
           _quat.setFromEuler(_euler);
@@ -1406,11 +1535,29 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       for (let i = rockIdx; i < ITEM_POOL_MAX; i++) obstacleRockInst.setMatrixAt(i, _mat4);
       for (let i = barrelIdx; i < ITEM_POOL_MAX; i++) obstacleBarrelInst.setMatrixAt(i, _mat4);
       for (let i = tiresIdx; i < ITEM_POOL_MAX; i++) obstacleTiresInst.setMatrixAt(i, _mat4);
-      for (let i = volantIdx; i < 8; i++) volantInstanced.setMatrixAt(i, _mat4);
+      for (let i = volantIdx; i < VOLANT_POOL_MAX; i++) volantInstanced.setMatrixAt(i, _mat4);
       for (let i = speedIdx; i < ITEM_POOL_MAX; i++) speedPadInstanced.setMatrixAt(i, _mat4);
       for (let i = shieldIdx; i < ITEM_POOL_MAX; i++) shieldInstanced.setMatrixAt(i, _mat4);
       for (let i = coinIdx; i < ITEM_POOL_MAX * 2; i++) coinInstanced.setMatrixAt(i, _mat4);
       for (let i = nitroIdx; i < ITEM_POOL_MAX; i++) nitroPadInstanced.setMatrixAt(i, _mat4);
+      for (let i = animalIdx; i < ANIMAL_POOL_MAX; i++) animalRigs[i].root.visible = false;
+
+      // Sync active dropped rear spike traps ("Pointe")
+      let spikeVisIdx = 0;
+      for (let i = 0; i < state.spikes.length && spikeVisIdx < SPIKE_POOL_MAX; i++) {
+        const sp = state.spikes[i];
+        if (!sp.active) continue;
+        sampleTrackAt(sp.s, _sample);
+        const sRig = spikeRigs[spikeVisIdx++];
+        sRig.visible = true;
+        sRig.position.set(
+          _sample.x + _sample.rx * sp.laneX,
+          _sample.y + _sample.ry * sp.laneX + 0.02,
+          _sample.z + _sample.rz * sp.laneX
+        );
+        sRig.rotation.y = -_sample.heading;
+      }
+      for (let i = spikeVisIdx; i < SPIKE_POOL_MAX; i++) spikeRigs[i].visible = false;
 
       obstacleBarrierInst.instanceMatrix.needsUpdate = true;
       obstacleRockInst.instanceMatrix.needsUpdate = true;
@@ -1497,6 +1644,10 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         spawnSparkBurst(ex, ey + 0.5, ez, 10, 0xfacc15);
       } else if (ev.type === 'flight_start') {
         spawnSparkBurst(ex, ey + 0.8, ez, 20, 0x38bdf8);
+      } else if (ev.type === 'spike_drop' || ev.type === 'spike_hit') {
+        spawnSparkBurst(ex, ey + 0.25, ez, 18, 0xef4444);
+      } else if (ev.type === 'animal_hit') {
+        spawnSparkBurst(ex, ey + 0.65, ez, 20, 0xf97316);
       } else if (ev.type === 'respawn') {
         spawnSparkBurst(ex, ey + 0.5, ez, 14, 0x38bdf8);
       }
@@ -1572,9 +1723,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       camera.fov = 60;
       camera.updateProjectionMatrix();
     } else {
-      const chaseDist = state.isBoosting ? 7.8 : 7.0;
-      const chaseHeight = (state.isBoosting ? 3.25 : 3.45) + player.altitudeY * 0.72;
-      const camLane = player.laneX * 0.65;
+      const chaseDist = state.isBoosting ? 8.2 : 7.2;
+      const chaseHeight = (state.isBoosting ? 2.95 : 3.15) + player.altitudeY * 0.72;
+      const camLane = player.laneX * 0.6;
 
       _targetPos.set(
         _camSample.x - _camSample.tx * chaseDist + _camSample.rx * camLane,
@@ -1582,12 +1733,12 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         _camSample.z - _camSample.tz * chaseDist + _camSample.rz * camLane
       );
       _lookTarget.set(
-        _lookSample.x + _lookSample.rx * (player.laneX * 0.3),
-        _lookSample.y + 1.55 + player.altitudeY * 0.65,
-        _lookSample.z + _lookSample.rz * (player.laneX * 0.3)
+        _lookSample.x + _lookSample.rx * (player.laneX * 0.28),
+        _lookSample.y + 1.35 + player.altitudeY * 0.65,
+        _lookSample.z + _lookSample.rz * (player.laneX * 0.28)
       );
 
-      const targetFov = player.flightTimer > 0 ? 78 : state.isBoosting ? 76 : state.isDrafting ? 69 : 64;
+      const targetFov = player.flightTimer > 0 ? 79 : state.isBoosting ? 77 : state.isDrafting ? 68 : 62;
       const dampAlpha = 1 - Math.exp(-8 * dt);
       camera.fov += (targetFov - camera.fov) * dampAlpha;
       camera.updateProjectionMatrix();
@@ -1739,6 +1890,23 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     shieldMat.dispose();
     coinMat.dispose();
     nitroPadMat.dispose();
+    animalBodyGeo.dispose();
+    animalHeadGeo.dispose();
+    animalManeGeo.dispose();
+    animalHumpGeo.dispose();
+    animalLegGeo.dispose();
+    animalTuskGeo.dispose();
+    lionMat.dispose();
+    lionManeMat.dispose();
+    camelMat.dispose();
+    warthogMat.dispose();
+    tuskMat.dispose();
+    spikeBarGeo.dispose();
+    spikeConeGeo.dispose();
+    spikeTipGeo.dispose();
+    spikeBarMat.dispose();
+    spikeSteelMat.dispose();
+    spikeTipMat.dispose();
     spectatorStandMat.dispose();
     specPantsMat.dispose();
     specSkinMats.forEach((m) => m.dispose());

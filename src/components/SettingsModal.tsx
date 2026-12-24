@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check } from 'lucide-react';
+import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, ChevronLeft, ChevronRight, CircleDot, MoveHorizontal } from 'lucide-react';
 import {
   CAR_COLOR_PRESETS,
   DEFAULT_SETTINGS,
+  type ControlMode,
   type GameSettings,
   type SoundtrackMood,
   type SpeedUnit,
@@ -46,12 +47,12 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
 
   return (
     <div
-      className="absolute inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
+      className="absolute inset-0 z-50 flex items-center justify-center p-3 bg-black/80"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="animate-modal-in w-full max-w-[356px] max-h-[90%] overflow-y-auto rounded-2xl border border-cyan-400/35 bg-[#0b1222] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.85)]">
+      <div className="animate-modal-in w-full max-w-[540px] max-h-[94%] overflow-y-auto rounded-2xl border border-cyan-400/35 bg-[#0b1222] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.85)]">
         {/* Motorsport Header with Accent Bar */}
         <div className="relative overflow-hidden px-4 pt-3.5 pb-3 border-b border-white/10 bg-[#101a30]">
           <div className="absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r from-[#dc1e3a] via-amber-400 to-cyan-400" />
@@ -232,7 +233,52 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
           )}
 
           {activeTab === 'drive' && (
-            <div key="drive" className="animate-panel-rise space-y-4">
+            <div key="drive" className="animate-panel-rise space-y-3">
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  Mode de pilotage préféré
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'buttons', label: 'Boutons < >', desc: 'Flèches latérales' },
+                      { id: 'wheel', label: 'Volant', desc: 'Volant tactile' },
+                      { id: 'slider', label: 'Glisser', desc: 'Barre fluide' },
+                    ] as Array<{ id: ControlMode; label: string; desc: string }>
+                  ).map((opt) => {
+                    const active = settings.controlMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`settings-control-${opt.id}`}
+                        onClick={() => update({ controlMode: opt.id })}
+                        className={`py-2 px-2 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
+                          active
+                            ? 'border-amber-300 bg-amber-400/20 text-white shadow-[0_0_12px_rgba(251,191,36,0.3)]'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1 text-amber-300">
+                          {opt.id === 'buttons' ? (
+                            <>
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </>
+                          ) : opt.id === 'wheel' ? (
+                            <CircleDot className="w-3.5 h-3.5" />
+                          ) : (
+                            <MoveHorizontal className="w-3.5 h-3.5" />
+                          )}
+                        </div>
+                        <span className="text-[11px] font-black">{opt.label}</span>
+                        <span className="text-[9px] text-slate-400">{opt.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <span className="block text-[11px] font-semibold text-slate-300 mb-1.5">
                   Sensibilité de direction

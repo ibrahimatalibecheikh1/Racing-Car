@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MPS_TO_KMH,
+  applyRemoteSpikeStruck,
   createInitialRaceState,
   finalizeOnlineRaceState,
   formatRaceTime,
+  spawnRemoteOnlineSpike,
   stepRaceSimulation,
   stepTitleCruise,
   syncOnlineRemoteRacers,
@@ -85,9 +87,11 @@ export default function App() {
   const profileRef = useRef<PlayerProfile>(initialProfile);
 
   const keysHeldRef = useRef<Set<string>>(new Set());
+  const steerAxisRef = useRef<number>(0);
   const sliderTargetRef = useRef<number | null>(null);
   const touchBoostRef = useRef<boolean>(false);
   const touchRunRef = useRef<boolean>(false);
+  const dropSpikeRef = useRef<boolean>(false);
 
   const hudRefs = useRef<HudDomRefs>({
     positionText: null,
@@ -102,12 +106,11 @@ export default function App() {
     shieldBanner: null,
     speedBanner: null,
     flightBanner: null,
+    punctureBanner: null,
+    spikeAmmoText: null,
+    spikeBtn: null,
     countdownOverlay: null,
     countdownText: null,
-    infinityOrb: null,
-    infinityTrail: null,
-    infinityActivePath: null,
-    infinityStatusText: null,
   });
 
   const [phase, setPhase] = useState<GamePhase>('loading');
@@ -136,6 +139,8 @@ export default function App() {
   onlineRoomRef.current = onlineRoom;
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [showOnlineHub, setShowOnlineHub] = useState(false);
+  const [isSearchingMatch, setIsSearchingMatch] = useState(false);
+  const [matchmakingWaitingCount, setMatchmakingWaitingCount] = useState(0);
   const showOnlineHubRef = useRef(false);
   showOnlineHubRef.current = showOnlineHub;
 
@@ -212,9 +217,11 @@ export default function App() {
 
       soundRef.current?.ensureStarted();
       keysHeldRef.current.clear();
+      steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       touchRunRef.current = false;
+      dropSpikeRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: modeToRun,
@@ -258,9 +265,12 @@ export default function App() {
 
       soundRef.current?.ensureStarted();
       keysHeldRef.current.clear();
+      steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       touchRunRef.current = false;
+      dropSpikeRef.current = false;
+      setIsSearchingMatch(false);
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: 'online',
@@ -305,9 +315,11 @@ export default function App() {
     if (!inOnlineRace && !inActiveRoom) return;
 
     keysHeldRef.current.clear();
+    steerAxisRef.current = 0;
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
     touchRunRef.current = false;
+    dropSpikeRef.current = false;
 
     if (inOnlineRace) {
       gameStateRef.current.phase = 'paused';
@@ -393,6 +405,18 @@ export default function App() {
             setFinishSnapshot(snap);
             syncBodyState('gameover');
           }
+        } else if (msg.type === 'matchmaking:status') {
+          setIsSearchingMatch(msg.searching);
+          setMatchmakingWaitingCount(msg.waitingCount);
+        } else if (msg.type === 'race:spike_spawned') {
+          spawnRemoteOnlineSpike(gameStateRef.current, msg.fromPlayerId, msg.s, msg.laneX);
+        } else if (msg.type === 'race:spike_struck') {
+          const hit = applyRemoteSpikeStruck(
+            gameStateRef.current,
+            msg.fromPlayerId,
+            msg.targetPlayerId
+          );
+          if (hit) soundRef.current?.playBump(0.9);
         }
       });
     }
@@ -418,14 +442,21 @@ export default function App() {
 
   const returnToTitle = useCallback(() => {
     keysHeldRef.current.clear();
+    steerAxisRef.current = 0;
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
     touchRunRef.current = false;
+    dropSpikeRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
-    if (onlineClientRef.current && onlineRoom) {
-      onlineClientRef.current.send({ type: 'room:leave' });
+    if (onlineClientRef.current) {
+      onlineClientRef.current.send({ type: 'matchmaking:leave' });
+      if (onlineRoom) {
+        onlineClientRef.current.send({ type: 'room:leave' });
+      }
     }
+    setIsSearchingMatch(false);
+    setMatchmakingWaitingCount(0);
     setOnlineRoom(null);
     setOnlineError(null);
     setShowOnlineHub(false);
@@ -569,6 +600,14 @@ export default function App() {
     [applyProfile]
   );
 
+  // Silent auto-rotation hint to landscape (never triggers a permission prompt)
+  useEffect(() => {
+    const orientation = (
+      typeof screen !== 'undefined' ? screen.orientation : undefined
+    ) as (ScreenOrientation & { lock?: (mode: string) => Promise<void> }) | undefined;
+    orientation?.lock?.('landscape')?.catch(() => {});
+  }, []);
+
   // Initialize Three.js WebGL scene, Web Audio synthesizer, input listeners & loop once
   useEffect(() => {
     const container = mountRef.current;
@@ -652,6 +691,12 @@ export default function App() {
         return;
       }
 
+      if (code === 'KeyE' || code === 'ShiftLeft' || code === 'ShiftRight') {
+        if (currentPhase === 'playing') {
+          dropSpikeRef.current = true;
+        }
+      }
+
       if (
         code === 'ArrowLeft' ||
         code === 'ArrowRight' ||
@@ -670,9 +715,11 @@ export default function App() {
 
     const clearInputs = () => {
       keysHeldRef.current.clear();
+      steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
       touchRunRef.current = false;
+      dropSpikeRef.current = false;
     };
 
     const handleOnlineEvt = () => {
@@ -718,23 +765,25 @@ export default function App() {
       } else if (state.phase === 'playing') {
         const keys = keysHeldRef.current;
         const isOnline = state.mode === 'online';
+        const kbSteer =
+          (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
+          (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+        const combinedSteer = Math.max(-1, Math.min(1, kbSteer !== 0 ? kbSteer : steerAxisRef.current));
         const runHeld = isOnline
           ? touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW')
-          : true;
-        const boost = isOnline
-          ? touchBoostRef.current || keys.has('Space')
-          : touchBoostRef.current ||
-            keys.has('Space') ||
-            keys.has('ArrowUp') ||
-            keys.has('KeyW');
+          : touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW');
+        const boost = touchBoostRef.current || keys.has('Space');
         const brake = keys.has('ArrowDown') || keys.has('KeyS');
+        const dropSpikeJustPressed = dropSpikeRef.current;
+        dropSpikeRef.current = false;
 
         stepRaceSimulation(state, dt, {
-          steerAxis: 0,
+          steerAxis: combinedSteer,
           sliderTargetNormalized: sliderTargetRef.current,
           runHeld,
           boostHeld: boost,
           brakeHeld: brake,
+          dropSpikeJustPressed,
           steerSensitivity: getSensitivityMultiplier(activeSettings.steeringSensitivity),
         });
 
@@ -749,7 +798,27 @@ export default function App() {
           else if (ev.type === 'shield_pickup') sound.playShieldPickup();
           else if (ev.type === 'shield_block') sound.playShieldBlock();
           else if (ev.type === 'flight_start') sound.playFlightStart();
-          else if (ev.type === 'countdown_tick') sound.playCountdownBeep(false);
+          else if (ev.type === 'animal_hit') sound.playBump(0.95);
+          else if (ev.type === 'spike_drop') {
+            sound.playSpark();
+            if (state.mode === 'online' && onlineClientRef.current) {
+              onlineClientRef.current.send({
+                type: 'race:spike_drop',
+                s: ev.s,
+                laneX: ev.laneX,
+              });
+            }
+          } else if (ev.type === 'spike_hit_remote') {
+            sound.playBump(0.9);
+            if (state.mode === 'online' && onlineClientRef.current && ev.targetId) {
+              onlineClientRef.current.send({
+                type: 'race:spike_hit',
+                targetPlayerId: ev.targetId,
+              });
+            }
+          } else if (ev.type === 'spike_hit') {
+            sound.playBump(0.9);
+          } else if (ev.type === 'countdown_tick') sound.playCountdownBeep(false);
           else if (ev.type === 'countdown_go') sound.playCountdownBeep(true);
           else if (ev.type === 'finish') {
             sound.playFinishFanfare(state.playerPosition <= 3);
@@ -831,6 +900,16 @@ export default function App() {
             'hidden',
             player.flightTimer <= 0 && player.altitudeY <= 0.6
           );
+        }
+        if (hudRefs.current.punctureBanner) {
+          hudRefs.current.punctureBanner.classList.toggle('hidden', player.punctureTimer <= 0);
+        }
+        if (hudRefs.current.spikeAmmoText) {
+          hudRefs.current.spikeAmmoText.textContent = String(state.spikeAmmo);
+        }
+        if (hudRefs.current.spikeBtn) {
+          const disabledSpike = state.spikeAmmo <= 0 || state.spikeCooldown > 0;
+          hudRefs.current.spikeBtn.style.opacity = disabledSpike ? '0.48' : '1';
         }
         if (hudRefs.current.countdownOverlay && hudRefs.current.countdownText) {
           const showCountdown = state.countdownSec > 0 || state.goBannerTimer > 0;
@@ -939,11 +1018,11 @@ export default function App() {
   }, [handleToggleMute, syncBodyState, togglePause]);
 
   return (
-    <main className="app-viewport-shell w-screen overflow-hidden bg-[#080b12] flex items-center justify-center">
-      {/* Strict 9:16 Portrait Racing Viewport */}
+    <main className="landscape-autorotate-stage bg-[#080b12] flex items-center justify-center overflow-hidden">
+      {/* 16:9 Landscape Racing Viewport */}
       <div
-        data-testid="portrait-viewport"
-        className="relative h-full max-h-full aspect-[9/16] max-w-full overflow-hidden bg-[#12192c] shadow-[0_0_60px_rgba(0,0,0,0.9)] border-x border-white/10"
+        data-testid="landscape-viewport"
+        className="landscape-viewport-frame relative overflow-hidden bg-[#12192c] shadow-[0_0_60px_rgba(0,0,0,0.9)] border border-white/10"
       >
         {/* Isolated Three.js WebGL Mount */}
         <div ref={mountRef} data-testid="race-canvas-mount" className="absolute inset-0" />
@@ -984,6 +1063,12 @@ export default function App() {
             onlineClientId={onlineClientId}
             onlineRoom={onlineRoom}
             onlineError={onlineError}
+            isSearchingMatch={isSearchingMatch}
+            matchmakingWaitingCount={matchmakingWaitingCount}
+            controlMode={settings.controlMode}
+            onChangeControlMode={(controlMode) =>
+              applySettings({ ...settingsRef.current, controlMode })
+            }
             onOpenOnline={() => {
               if (navigatorOnline) {
                 ensureOnlineConnected();
@@ -992,6 +1077,8 @@ export default function App() {
               setShowOnlineHub(true);
             }}
             onCloseOnline={() => {
+              onlineClientRef.current?.send({ type: 'matchmaking:leave' });
+              setIsSearchingMatch(false);
               setOnlineError(null);
               setShowOnlineHub(false);
             }}
@@ -1028,6 +1115,21 @@ export default function App() {
               if (!navigatorOnline) return;
               onlineClientRef.current?.send({ type: 'room:start' });
             }}
+            onStartMatchmaking={(durationMinutes: RoomDurationMinutes) => {
+              if (!navigatorOnline) return;
+              const client = ensureOnlineConnected();
+              setOnlineError(null);
+              setIsSearchingMatch(true);
+              client.send({
+                type: 'matchmaking:join',
+                durationMinutes,
+                appearance: profileToAppearance(profileRef.current),
+              });
+            }}
+            onCancelMatchmaking={() => {
+              onlineClientRef.current?.send({ type: 'matchmaking:leave' });
+              setIsSearchingMatch(false);
+            }}
             onClearOnlineError={() => setOnlineError(null)}
           />
         )}
@@ -1040,6 +1142,7 @@ export default function App() {
             onlineRoomCode={onlineRoom?.code ?? null}
             muted={muted}
             speedUnit={settings.speedUnit}
+            controlMode={settings.controlMode}
             onToggleMute={handleToggleMute}
             onPause={togglePause}
             onOpenSettings={() => {
@@ -1048,6 +1151,10 @@ export default function App() {
                 togglePause();
               }
               setSettingsOpen(true);
+            }}
+            onSteerChange={(axis) => {
+              soundRef.current?.ensureStarted();
+              steerAxisRef.current = axis;
             }}
             onSliderInput={(norm) => {
               soundRef.current?.ensureStarted();
@@ -1060,6 +1167,10 @@ export default function App() {
             onBoostChange={(active) => {
               soundRef.current?.ensureStarted();
               touchBoostRef.current = active;
+            }}
+            onDropSpike={() => {
+              soundRef.current?.ensureStarted();
+              dropSpikeRef.current = true;
             }}
           />
         )}

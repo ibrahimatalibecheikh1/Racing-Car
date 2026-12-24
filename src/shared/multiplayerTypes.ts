@@ -1,7 +1,7 @@
-export type RoomDurationMinutes = 2 | 3 | 4 | 5;
+export type RoomDurationMinutes = 1 | 2 | 3 | 4 | 5;
 
-export const ALLOWED_ROOM_DURATIONS: readonly RoomDurationMinutes[] = [2, 3, 4, 5];
-export const MAX_ROOM_PLAYERS = 5;
+export const ALLOWED_ROOM_DURATIONS: readonly RoomDurationMinutes[] = [1, 2, 3, 4, 5];
+export const MAX_ROOM_PLAYERS = 999; // Unlimited lobby rooms (UI shows ∞)
 export const MIN_START_PLAYERS = 2;
 
 export type RoomPhase = 'lobby' | 'racing' | 'finished';
@@ -61,6 +61,9 @@ export interface OnlineStandingEntry {
   bombsHit: number;
   flagId: string;
   colorHex: number;
+  rewardPackName?: string;
+  rewardCoins?: number;
+  rewardDiamonds?: number;
 }
 
 export type ClientToServerMessage =
@@ -117,6 +120,23 @@ export type ClientToServerMessage =
       type: 'race:bomb_hit';
       targetPlayerId: string;
       isDouble?: boolean;
+    }
+  | {
+      type: 'race:spike_drop';
+      s: number;
+      laneX: number;
+    }
+  | {
+      type: 'race:spike_hit';
+      targetPlayerId: string;
+    }
+  | {
+      type: 'matchmaking:join';
+      durationMinutes?: number;
+      appearance: OnlinePlayerAppearance;
+    }
+  | {
+      type: 'matchmaking:leave';
     };
 
 export type ServerToClientMessage =
@@ -158,6 +178,23 @@ export type ServerToClientMessage =
       fromPlayerId: string;
       targetPlayerId: string;
       isDouble?: boolean;
+    }
+  | {
+      type: 'race:spike_spawned';
+      fromPlayerId: string;
+      s: number;
+      laneX: number;
+    }
+  | {
+      type: 'race:spike_struck';
+      fromPlayerId: string;
+      targetPlayerId: string;
+    }
+  | {
+      type: 'matchmaking:status';
+      searching: boolean;
+      waitingCount: number;
+      roomCode?: string;
     }
   | {
       type: 'room:race_finished';

@@ -71,7 +71,7 @@ export interface CharacterSpec {
   portraitUrl: string;
   accentCss: string;
   suitHex: number;
-  accessory: 'backpack' | 'watch' | 'glasses' | 'chain' | 'headset';
+  accessory: 'backpack' | 'watch' | 'glasses' | 'chain' | 'headset' | 'helmet';
 }
 
 export interface PlayerUpgrades {
@@ -241,11 +241,11 @@ export function getStarsForPosition(
 export const CAR_CATALOG: CarModelSpec[] = [
   {
     id: 'veloce-gt',
-    brand: 'Veloce Italia',
-    name: 'Rosso Stradale GT',
-    tagline: 'Châssis agile · équilibre parfait',
+    brand: 'Scuderia Veloce Luxe',
+    name: 'Aurelia GT-Luxe V12',
+    tagline: 'Hypercar de prestige · équilibre parfait',
     bodyStyle: 'coupe',
-    reliability: 92,
+    reliability: 94,
     priceCoins: 0,
     priceDiamonds: 0,
     resaleCoins: 0,
@@ -253,74 +253,74 @@ export const CAR_CATALOG: CarModelSpec[] = [
     accelBonus: 0,
     nitroCapacityBonus: 0,
     defaultColorHex: 0xb80e2a,
-    defaultAccentHex: 0x111827,
+    defaultAccentHex: 0xf59e0b,
     wingStyle: 'gt',
   },
   {
     id: 'kurogane-r',
-    brand: 'Kurogane Tokyo',
-    name: 'R-Spec TwinTurbo',
-    tagline: 'Coupé musclé · relance nerveuse',
+    brand: 'Kurogane Atelier',
+    name: 'Royale R-Spec TwinTurbo',
+    tagline: 'Carrosserie sculptée · relance foudroyante',
     bodyStyle: 'muscle',
-    reliability: 88,
+    reliability: 90,
     priceCoins: 1100,
     priceDiamonds: 0,
     resaleCoins: 720,
-    speedBonusKmh: 10,
-    accelBonus: 0.16,
-    nitroCapacityBonus: 10,
-    defaultColorHex: 0x1d70e8,
-    defaultAccentHex: 0xf8fafc,
+    speedBonusKmh: 12,
+    accelBonus: 0.18,
+    nitroCapacityBonus: 12,
+    defaultColorHex: 0x1d4ed8,
+    defaultAccentHex: 0xfbbf24,
     wingStyle: 'ducktail',
   },
   {
     id: 'bavaria-m9',
-    brand: 'Bavaria Motorsport',
-    name: 'M9 Endurance',
-    tagline: 'Blindage renforcé · haute fiabilité',
+    brand: 'Bavaria Prestige',
+    name: 'Monarch M9 Blindée',
+    tagline: 'Berline hyper-luxe · blindage élite',
     bodyStyle: 'gt_aero',
-    reliability: 96,
+    reliability: 97,
     priceCoins: 1950,
     priceDiamonds: 6,
     resaleCoins: 1450,
-    speedBonusKmh: 16,
-    accelBonus: 0.22,
-    nitroCapacityBonus: 16,
-    defaultColorHex: 0xdbe2ea,
+    speedBonusKmh: 18,
+    accelBonus: 0.24,
+    nitroCapacityBonus: 18,
+    defaultColorHex: 0xe2e8f0,
     defaultAccentHex: 0x0ea5e9,
     wingStyle: 'gt',
   },
   {
     id: 'aerosol-hx',
-    brand: 'AéroSol France',
-    name: 'Hypérion Bi-Plan',
-    tagline: 'Aérodynamique active · vitesse pure',
+    brand: 'AéroSol Paris',
+    name: 'Hypérion Or Bi-Plan',
+    tagline: 'Haute couture aéro · vitesse royale',
     bodyStyle: 'hyper',
-    reliability: 85,
+    reliability: 88,
     priceCoins: 2800,
     priceDiamonds: 14,
     resaleCoins: 2150,
-    speedBonusKmh: 22,
-    accelBonus: 0.28,
-    nitroCapacityBonus: 20,
-    defaultColorHex: 0xf59e0b,
+    speedBonusKmh: 24,
+    accelBonus: 0.3,
+    nitroCapacityBonus: 22,
+    defaultColorHex: 0xd97706,
     defaultAccentHex: 0x0f172a,
     wingStyle: 'twin',
   },
   {
     id: 'valhalla-z',
-    brand: 'Valhalla Nordic',
-    name: 'Z-Proto Carbone',
-    tagline: 'Hypercar ultime · pointe extrême',
+    brand: 'Valhalla Royal',
+    name: 'Sovereign Z-Proto Carbone',
+    tagline: 'Joyau carbone · pointe supersonique',
     bodyStyle: 'prototype',
-    reliability: 98,
+    reliability: 99,
     priceCoins: 0,
     priceDiamonds: 35,
     resaleCoins: 3200,
-    speedBonusKmh: 30,
-    accelBonus: 0.38,
-    nitroCapacityBonus: 28,
-    defaultColorHex: 0x7c3aed,
+    speedBonusKmh: 34,
+    accelBonus: 0.4,
+    nitroCapacityBonus: 30,
+    defaultColorHex: 0x5b21b6,
     defaultAccentHex: 0x38bdf8,
     wingStyle: 'proto',
   },
@@ -452,7 +452,43 @@ export const CHARACTER_CATALOG: CharacterSpec[] = [
     suitHex: 0x3b82f6,
     accessory: 'headset',
   },
+  {
+    id: 'andingla',
+    name: 'Andingla',
+    role: 'Jeune Prodige · Garçon',
+    expBonusValue: 250,
+    expIsMultiplier: false,
+    expBadge: '+250 EXP',
+    speedBonusKmh: 14,
+    accelBonus: 0.12,
+    priceCoins: 0,
+    priceDiamonds: 0,
+    portraitUrl: '/assets/images/char_andingla_boy_1798109781397.jpg',
+    accentCss: '#facc15',
+    suitHex: 0x1d4ed8,
+    accessory: 'helmet',
+  },
 ];
+
+export interface OnlineRankingRewardPack {
+  packName: string;
+  tier: 'gold' | 'silver' | 'bronze' | 'starter';
+  coins: number;
+  diamonds: number;
+}
+
+export function getOnlineRankingRewardPack(position: number): OnlineRankingRewardPack {
+  if (position <= 1) {
+    return { packName: 'Pack Or Royal', tier: 'gold', coins: 5000, diamonds: 25 };
+  }
+  if (position === 2) {
+    return { packName: 'Pack Argent Luxe', tier: 'silver', coins: 3000, diamonds: 15 };
+  }
+  if (position === 3) {
+    return { packName: 'Pack Bronze Élite', tier: 'bronze', coins: 1800, diamonds: 8 };
+  }
+  return { packName: 'Pack Participation', tier: 'starter', coins: 750, diamonds: 3 };
+}
 
 export const MAX_UPGRADE_LEVEL = 5;
 
@@ -462,8 +498,8 @@ export const DEFAULT_PROFILE: PlayerProfile = {
   diamonds: 25,
   exp: 0,
   driverLevel: 1,
-  ownedCharacterIds: [],
-  equippedCharacterId: null,
+  ownedCharacterIds: ['andingla'],
+  equippedCharacterId: 'andingla',
   ownedCarIds: ['veloce-gt'],
   equippedCarId: 'veloce-gt',
   carColorHex: 0xb80e2a,

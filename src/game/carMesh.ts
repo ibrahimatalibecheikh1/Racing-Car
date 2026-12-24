@@ -23,6 +23,7 @@ export interface CarMeshRig {
   setFlag: (flagId: string) => void;
   setDriverCharacter: (characterId: string | null) => void;
   animateEffects: (elapsedSec: number, shieldActive: boolean, flying?: boolean) => void;
+  animateNitro: (elapsedSec: number, active: boolean, intensity?: number) => void;
   dispose: () => void;
 }
 
@@ -81,6 +82,13 @@ let sharedGeos: {
   drvChain: THREE.BufferGeometry;
   drvHeadset: THREE.BufferGeometry;
   drvWatch: THREE.BufferGeometry;
+  drvHelmet: THREE.BufferGeometry;
+  louver: THREE.BufferGeometry;
+  luxTrim: THREE.BufferGeometry;
+  flameCore: THREE.BufferGeometry;
+  flameOuter: THREE.BufferGeometry;
+  nitroRing: THREE.BufferGeometry;
+  underglow: THREE.BufferGeometry;
 } | null = null;
 
 function ensureSharedGeometries() {
@@ -214,6 +222,16 @@ function ensureSharedGeometries() {
   const drvChain = new THREE.TorusGeometry(0.12, 0.02, 8, 16);
   const drvHeadset = new THREE.TorusGeometry(0.19, 0.025, 8, 16, Math.PI);
   const drvWatch = new THREE.CylinderGeometry(0.07, 0.07, 0.06, 10);
+  const drvHelmet = new THREE.SphereGeometry(0.18, 14, 12);
+  const louver = new THREE.BoxGeometry(0.96, 0.032, 0.14);
+  const luxTrim = new THREE.BoxGeometry(1.98, 0.03, 0.08);
+  const flameCore = new THREE.ConeGeometry(0.075, 0.95, 12);
+  flameCore.rotateX(Math.PI / 2);
+  const flameOuter = new THREE.ConeGeometry(0.19, 1.45, 12);
+  flameOuter.rotateX(Math.PI / 2);
+  const nitroRing = new THREE.TorusGeometry(0.16, 0.025, 8, 20);
+  const underglow = new THREE.PlaneGeometry(1.85, 3.85);
+  underglow.rotateX(-Math.PI / 2);
 
   sharedGeos = {
     hull,
@@ -270,6 +288,13 @@ function ensureSharedGeometries() {
     drvChain,
     drvHeadset,
     drvWatch,
+    drvHelmet,
+    louver,
+    luxTrim,
+    flameCore,
+    flameOuter,
+    nitroRing,
+    underglow,
   };
   return sharedGeos;
 }
@@ -309,6 +334,12 @@ export function createSupercarMesh(options: {
   flareMesh.position.set(0, 0.46, 1.15);
   flareMesh.castShadow = true;
   chassisGroup.add(flareMesh);
+
+  // Sculpted luxury front haunch & chrome trim accent line
+  const frontFlare = new THREE.Mesh(geos.fenderFlare, bodyMaterial);
+  frontFlare.position.set(0, 0.44, -1.24);
+  frontFlare.scale.set(0.96, 0.88, 0.82);
+  chassisGroup.add(frontFlare);
 
   const glassMaterial = new THREE.MeshPhysicalMaterial({
     color: 0x050a14,
@@ -378,6 +409,28 @@ export function createSupercarMesh(options: {
   const roofFinMesh = new THREE.Mesh(geos.roofFin, carbonMaterial);
   roofFinMesh.position.set(0, 1.13, 0.96);
   chassisGroup.add(roofFinMesh);
+
+  // Luxury rear engine deck louvers & gold crest molding
+  const goldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    metalness: 0.94,
+    roughness: 0.14,
+    envMapIntensity: 1.5,
+  });
+  disposables.push(goldTrimMat);
+
+  for (let l = 0; l < 4; l++) {
+    const slat = new THREE.Mesh(geos.louver, carbonMaterial);
+    slat.position.set(0, 0.785 - l * 0.015, 0.96 + l * 0.22);
+    slat.rotation.x = -0.14;
+    chassisGroup.add(slat);
+  }
+  const frontLuxBar = new THREE.Mesh(geos.luxTrim, goldTrimMat);
+  frontLuxBar.position.set(0, 0.3, -2.23);
+  const rearLuxBar = new THREE.Mesh(geos.luxTrim, goldTrimMat);
+  rearLuxBar.position.set(0, 0.48, 2.24);
+  rearLuxBar.scale.set(0.94, 0.85, 0.85);
+  chassisGroup.add(frontLuxBar, rearLuxBar);
 
   const hoodBulgeMesh = new THREE.Mesh(geos.hoodBulge, carbonMaterial);
   hoodBulgeMesh.position.set(0, 0.67, -1.22);
@@ -608,14 +661,53 @@ export function createSupercarMesh(options: {
   shieldMesh.visible = false;
   root.add(shieldMesh);
 
+  // Multi-layer Plasma Nitro Afterburner VFX + Shock Rings + Underbody Nitro Glow
+  const flameCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
   const flameMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const flameOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x8b5cf6,
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const nitroRingMat = new THREE.MeshBasicMaterial({
+    color: 0x67e8f9,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const underglowMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
-  disposables.push(flameMat);
+  disposables.push(flameCoreMat, flameMat, flameOuterMat, nitroRingMat, underglowMat);
+
+  const nitroUnderGlow = new THREE.Mesh(geos.underglow, underglowMat);
+  nitroUnderGlow.position.set(0, 0.04, 0.25);
+  nitroUnderGlow.visible = false;
+  root.add(nitroUnderGlow);
 
   const nitroFlames: THREE.Mesh[] = [];
+  const nitroCores: THREE.Mesh[] = [];
+  const nitroOuters: THREE.Mesh[] = [];
+  const nitroRings: THREE.Mesh[] = [];
   for (const ex of [-0.56, -0.39, 0.39, 0.56]) {
     const pipe = new THREE.Mesh(geos.exhaust, chromeMat);
     pipe.position.set(ex, 0.31, 2.22);
@@ -627,6 +719,24 @@ export function createSupercarMesh(options: {
     flameMesh.visible = false;
     chassisGroup.add(flameMesh);
     nitroFlames.push(flameMesh);
+
+    const coreMesh = new THREE.Mesh(geos.flameCore, flameCoreMat);
+    coreMesh.position.set(fx, 0.31, 2.66);
+    coreMesh.visible = false;
+    chassisGroup.add(coreMesh);
+    nitroCores.push(coreMesh);
+
+    const outerMesh = new THREE.Mesh(geos.flameOuter, flameOuterMat);
+    outerMesh.position.set(fx, 0.31, 2.98);
+    outerMesh.visible = false;
+    chassisGroup.add(outerMesh);
+    nitroOuters.push(outerMesh);
+
+    const ringMesh = new THREE.Mesh(geos.nitroRing, nitroRingMat);
+    ringMesh.position.set(fx, 0.31, 2.7);
+    ringMesh.visible = false;
+    chassisGroup.add(ringMesh);
+    nitroRings.push(ringMesh);
   }
 
   // Sculpted 5-Spoke Racing Wheels + Performance Brake Calipers
@@ -676,10 +786,11 @@ export function createSupercarMesh(options: {
     centerHubMesh.position.set(sideSign * 0.135, 0, 0);
     rimGroup.add(barrelMesh, outerRingMesh, centerHubMesh);
 
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < 10; k++) {
       const spokePivot = new THREE.Group();
-      spokePivot.rotation.x = (k * Math.PI * 2) / 5;
-      const spokeMesh = new THREE.Mesh(geos.rimSpoke, rimMaterial);
+      spokePivot.rotation.x = (k * Math.PI * 2) / 10;
+      const spokeMesh = new THREE.Mesh(geos.rimSpoke, k % 2 === 0 ? rimMaterial : goldTrimMat);
+      spokeMesh.scale.set(0.85, 1.0, 0.68);
       spokeMesh.position.set(sideSign * 0.132, 0.115, 0);
       spokePivot.add(spokeMesh);
       rimGroup.add(spokePivot);
@@ -771,7 +882,19 @@ export function createSupercarMesh(options: {
   const accWatch = new THREE.Mesh(geos.drvWatch, chromeMat);
   accWatch.position.set(-0.3, 0.12, 0);
 
-  drvUpperBody.add(torsoMesh, armL, armR, drvHeadGroup, accBackpack, accChain, accWatch);
+  // Andingla racing helmet held under arm
+  const helmetMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1d4ed8,
+    metalness: 0.72,
+    roughness: 0.18,
+    clearcoat: 1.0,
+  });
+  disposables.push(helmetMat);
+  const accHelmet = new THREE.Mesh(geos.drvHelmet, helmetMat);
+  accHelmet.position.set(0.32, 0.18, -0.06);
+  accHelmet.visible = false;
+
+  drvUpperBody.add(torsoMesh, armL, armR, drvHeadGroup, accBackpack, accChain, accWatch, accHelmet);
   driverGroup.add(legL, legR, shoeL, shoeR, drvUpperBody);
   root.add(driverGroup);
 
@@ -792,6 +915,8 @@ export function createSupercarMesh(options: {
         ? 0x365314
         : char.id === 'ndiaye-city'
         ? 0xe2e8f0
+        : char.id === 'andingla'
+        ? 0x1e3a8a
         : 0x334155
     );
     accBackpack.visible = char.accessory === 'backpack';
@@ -799,6 +924,7 @@ export function createSupercarMesh(options: {
     accGlasses.visible = char.accessory === 'glasses';
     accChain.visible = char.accessory === 'chain';
     accHeadset.visible = char.accessory === 'headset';
+    accHelmet.visible = char.accessory === 'helmet';
   }
 
   function setCustomText(text: string, colorCss: string) {
@@ -954,6 +1080,39 @@ export function createSupercarMesh(options: {
     }
   }
 
+  function animateNitro(elapsedSec: number, active: boolean, intensity = 1) {
+    nitroUnderGlow.visible = active;
+    if (active) {
+      underglowMat.opacity = (0.24 + Math.sin(elapsedSec * 22) * 0.08) * intensity;
+    }
+    for (let i = 0; i < nitroFlames.length; i++) {
+      const mid = nitroFlames[i];
+      const core = nitroCores[i];
+      const outer = nitroOuters[i];
+      const ring = nitroRings[i];
+      mid.visible = active;
+      core.visible = active;
+      outer.visible = active;
+      ring.visible = active;
+      if (active) {
+        const flicker = 0.88 + Math.sin(elapsedSec * 52 + i * 2.1) * 0.24;
+        const boostScale = flicker * (0.85 + intensity * 0.45);
+        mid.scale.set(1.0 + Math.sin(elapsedSec * 38) * 0.12, boostScale, 1.0);
+        mid.position.z = 2.68 + boostScale * 0.24;
+        core.scale.set(1.0, boostScale * 1.12, 1.0);
+        core.position.z = 2.58 + boostScale * 0.18;
+        outer.scale.set(1.12 + Math.cos(elapsedSec * 30) * 0.18, boostScale * 1.28, 1.12);
+        outer.position.z = 2.86 + boostScale * 0.34;
+
+        const ringPhase = (elapsedSec * 4.8 + i * 0.5) % 1;
+        ring.position.z = 2.4 + ringPhase * 1.65;
+        const rScale = 0.72 + ringPhase * 1.15;
+        ring.scale.set(rScale, rScale, 1);
+        nitroRingMat.opacity = (1 - ringPhase) * 0.78;
+      }
+    }
+  }
+
   return {
     root,
     chassisGroup,
@@ -970,6 +1129,7 @@ export function createSupercarMesh(options: {
     setFlag,
     setDriverCharacter,
     animateEffects,
+    animateNitro,
     dispose: () => {
       strutGeo.dispose();
       decalTex.dispose();

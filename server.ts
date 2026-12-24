@@ -236,6 +236,87 @@ async function startServer() {
           }));
           break;
         }
+
+        case 'race:spike_drop': {
+          const room = roomManager.getRoomForClient(clientId);
+          if (!room || room.phase !== 'racing') return;
+          const sVal = typeof msg.s === 'number' && Number.isFinite(msg.s) ? Math.max(0, Math.min(40_000, msg.s)) : 0;
+          const laneVal =
+            typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-6.5, Math.min(6.5, msg.laneX)) : 0;
+          broadcastRoom(
+            room.code,
+            () => ({
+              type: 'race:spike_spawned',
+              fromPlayerId: clientId,
+              s: sVal,
+              laneX: laneVal,
+            }),
+            clientId
+          );
+          break;
+        }
+
+        case 'race:spike_hit': {
+          if (typeof msg.targetPlayerId !== 'string') return;
+          const room = roomManager.recordSpikeHit(clientId, msg.targetPlayerId);
+          if (!room) return;
+          broadcastRoom(room.code, () => ({
+            type: 'race:spike_struck',
+            fromPlayerId: clientId,
+            targetPlayerId: msg.targetPlayerId,
+          }));
+          break;
+        }
+
+        case 'matchmaking:join': {
+          const { room, autoStarted } = roomManager.joinMatchmaking(
+            clientId,
+            msg.appearance,
+            msg.durationMinutes ?? 1,
+            nowMs
+          );
+          if (autoStarted) {
+            broadcastRoom(room.code, () => ({
+              type: 'matchmaking:status',
+              searching: false,
+              waitingCount: room.players.length,
+              roomCode: room.code,
+            }));
+            broadcastRoom(room.code, () => ({
+              type: 'room:race_started',
+              room: roomManager.toRoomPayload(room, nowMs),
+            }));
+          } else {
+            sendTo(clientId, {
+              type: 'matchmaking:status',
+              searching: true,
+              waitingCount: room.players.length,
+              roomCode: room.code,
+            });
+            broadcastRoom(room.code, () => ({
+              type: 'room:state',
+              room: roomManager.toRoomPayload(room, nowMs),
+            }));
+          }
+          break;
+        }
+
+        case 'matchmaking:leave': {
+          const { leftRoom } = roomManager.leaveMatchmaking(clientId, nowMs);
+          sendTo(clientId, {
+            type: 'matchmaking:status',
+            searching: false,
+            waitingCount: 0,
+          });
+          sendTo(clientId, { type: 'room:left' });
+          if (leftRoom) {
+            broadcastRoom(leftRoom.code, () => ({
+              type: 'room:state',
+              room: roomManager.toRoomPayload(leftRoom, nowMs),
+            }));
+          }
+          break;
+        }
       }
     });
 

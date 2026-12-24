@@ -71,6 +71,33 @@ function saveStoredBestTime(ms: number): void {
   }
 }
 
+function requestFullscreenLandscape(includeFullscreen = true): void {
+  if (includeFullscreen) {
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (!document.fullscreenElement) {
+        if (typeof docEl.requestFullscreen === 'function') {
+          Promise.resolve(docEl.requestFullscreen({ navigationUI: 'hide' })).catch(() => {});
+        } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+          Promise.resolve(docEl.webkitRequestFullscreen()).catch(() => {});
+        }
+      }
+    } catch {
+      // ignore fullscreen errors
+    }
+  }
+  try {
+    const orientation = (
+      typeof screen !== 'undefined' ? screen.orientation : undefined
+    ) as (ScreenOrientation & { lock?: (mode: string) => Promise<void> }) | undefined;
+    orientation?.lock?.('landscape')?.catch(() => {});
+  } catch {
+    // ignore orientation lock errors
+  }
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<SkywaySceneController | null>(null);
@@ -90,7 +117,6 @@ export default function App() {
   const steerAxisRef = useRef<number>(0);
   const sliderTargetRef = useRef<number | null>(null);
   const touchBoostRef = useRef<boolean>(false);
-  const touchRunRef = useRef<boolean>(false);
   const dropSpikeRef = useRef<boolean>(false);
 
   const hudRefs = useRef<HudDomRefs>({
@@ -166,6 +192,7 @@ export default function App() {
       soundRef.current?.setSfxVolume(next.sfxVolume);
       soundRef.current?.setMood(next.soundtrackMood);
       sceneRef.current?.setCameraShakeEnabled(next.cameraShake);
+      sceneRef.current?.setCameraView(next.cameraView);
       if (next.carColorHex !== profileRef.current.carColorHex) {
         applyProfile({
           ...profileRef.current,
@@ -215,12 +242,12 @@ export default function App() {
       setActiveHubTab('race');
       sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
+      requestFullscreenLandscape();
       soundRef.current?.ensureStarted();
       keysHeldRef.current.clear();
       steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      touchRunRef.current = false;
       dropSpikeRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
@@ -263,12 +290,12 @@ export default function App() {
       setInternetLostModal(false);
       sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
+      requestFullscreenLandscape();
       soundRef.current?.ensureStarted();
       keysHeldRef.current.clear();
       steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      touchRunRef.current = false;
       dropSpikeRef.current = false;
       setIsSearchingMatch(false);
 
@@ -318,7 +345,6 @@ export default function App() {
     steerAxisRef.current = 0;
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
-    touchRunRef.current = false;
     dropSpikeRef.current = false;
 
     if (inOnlineRace) {
@@ -430,7 +456,6 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      touchRunRef.current = false;
       gameStateRef.current.phase = 'paused';
       syncBodyState('paused');
     } else if (current === 'paused') {
@@ -445,7 +470,6 @@ export default function App() {
     steerAxisRef.current = 0;
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
-    touchRunRef.current = false;
     dropSpikeRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
@@ -487,12 +511,14 @@ export default function App() {
 
   const handleHubTabChange = useCallback(
     (tab: HubTab) => {
+      soundRef.current?.ensureStarted();
+      soundRef.current?.playUiClick();
       activeHubTabRef.current = tab;
       setActiveHubTab(tab);
       if (tab === 'garage') {
-        sceneRef.current?.setGarageShowcase(true, (turntableDeg * Math.PI) / 180, 0.24);
+        sceneRef.current?.setGarageShowcase(true, (turntableDeg * Math.PI) / 180, 0.22);
       } else {
-        sceneRef.current?.setGarageShowcase(false, 0, 0.24);
+        sceneRef.current?.setGarageShowcase(false, 0, 0.22);
       }
     },
     [turntableDeg]
@@ -500,7 +526,7 @@ export default function App() {
 
   const handleTurntableChange = useCallback((deg: number) => {
     setTurntableDeg(deg);
-    sceneRef.current?.setGarageShowcase(true, (deg * Math.PI) / 180, 0.24);
+    sceneRef.current?.setGarageShowcase(true, (deg * Math.PI) / 180, 0.22);
   }, []);
 
   const handleSelectLevel = useCallback(
@@ -600,12 +626,18 @@ export default function App() {
     [applyProfile]
   );
 
-  // Silent auto-rotation hint to landscape (never triggers a permission prompt)
+  // Silent fullscreen + auto-rotation to landscape (no prompts or modals)
   useEffect(() => {
-    const orientation = (
-      typeof screen !== 'undefined' ? screen.orientation : undefined
-    ) as (ScreenOrientation & { lock?: (mode: string) => Promise<void> }) | undefined;
-    orientation?.lock?.('landscape')?.catch(() => {});
+    requestFullscreenLandscape(false);
+    const onFirstGesture = () => {
+      requestFullscreenLandscape(true);
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('touchstart', onFirstGesture);
+    };
   }, []);
 
   // Initialize Three.js WebGL scene, Web Audio synthesizer, input listeners & loop once
@@ -625,6 +657,7 @@ export default function App() {
     const controller = createSkywayScene(container);
     controller.applyPlayerCustomization(curProfile);
     controller.setCameraShakeEnabled(curSettings.cameraShake);
+    controller.setCameraView(curSettings.cameraView);
     sceneRef.current = controller;
 
     const params = new URLSearchParams(window.location.search);
@@ -691,6 +724,16 @@ export default function App() {
         return;
       }
 
+      if (code === 'KeyC') {
+        if (currentPhase === 'playing' || currentPhase === 'paused') {
+          e.preventDefault();
+          const nextView = settingsRef.current.cameraView === 'interior' ? 'chase' : 'interior';
+          applySettings({ ...settingsRef.current, cameraView: nextView });
+          soundRef.current?.playUiClick();
+        }
+        return;
+      }
+
       if (code === 'KeyE' || code === 'ShiftLeft' || code === 'ShiftRight') {
         if (currentPhase === 'playing') {
           dropSpikeRef.current = true;
@@ -718,7 +761,6 @@ export default function App() {
       steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
-      touchRunRef.current = false;
       dropSpikeRef.current = false;
     };
 
@@ -764,14 +806,10 @@ export default function App() {
         }
       } else if (state.phase === 'playing') {
         const keys = keysHeldRef.current;
-        const isOnline = state.mode === 'online';
         const kbSteer =
           (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) -
           (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
         const combinedSteer = Math.max(-1, Math.min(1, kbSteer !== 0 ? kbSteer : steerAxisRef.current));
-        const runHeld = isOnline
-          ? touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW')
-          : touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW');
         const boost = touchBoostRef.current || keys.has('Space');
         const brake = keys.has('ArrowDown') || keys.has('KeyS');
         const dropSpikeJustPressed = dropSpikeRef.current;
@@ -780,7 +818,7 @@ export default function App() {
         stepRaceSimulation(state, dt, {
           steerAxis: combinedSteer,
           sliderTargetNormalized: sliderTargetRef.current,
-          runHeld,
+          runHeld: true,
           boostHeld: boost,
           brakeHeld: brake,
           dropSpikeJustPressed,
@@ -798,9 +836,9 @@ export default function App() {
           else if (ev.type === 'shield_pickup') sound.playShieldPickup();
           else if (ev.type === 'shield_block') sound.playShieldBlock();
           else if (ev.type === 'flight_start') sound.playFlightStart();
-          else if (ev.type === 'animal_hit') sound.playBump(0.95);
+          else if (ev.type === 'animal_hit') sound.playAnimalHit();
           else if (ev.type === 'spike_drop') {
-            sound.playSpark();
+            sound.playSpikeDrop();
             if (state.mode === 'online' && onlineClientRef.current) {
               onlineClientRef.current.send({
                 type: 'race:spike_drop',
@@ -809,7 +847,7 @@ export default function App() {
               });
             }
           } else if (ev.type === 'spike_hit_remote') {
-            sound.playBump(0.9);
+            sound.playSpikeHit();
             if (state.mode === 'online' && onlineClientRef.current && ev.targetId) {
               onlineClientRef.current.send({
                 type: 'race:spike_hit',
@@ -817,7 +855,7 @@ export default function App() {
               });
             }
           } else if (ev.type === 'spike_hit') {
-            sound.playBump(0.9);
+            sound.playSpikeHit();
           } else if (ev.type === 'countdown_tick') sound.playCountdownBeep(false);
           else if (ev.type === 'countdown_go') sound.playCountdownBeep(true);
           else if (ev.type === 'finish') {
@@ -982,7 +1020,15 @@ export default function App() {
 
       const player = state.racers[state.playerIndex];
       const currentSpeedKmh = player.speedMps * MPS_TO_KMH;
-      sound.update(dt, state.phase, currentSpeedKmh, state.isBoosting, state.isDrafting);
+      const isPlayerFlying = player.flightTimer > 0 || player.altitudeY > 0.35;
+      sound.update(
+        dt,
+        state.phase,
+        currentSpeedKmh,
+        state.isBoosting,
+        state.isDrafting,
+        isPlayerFlying
+      );
 
       controller.syncFromState(state, dt, elapsedTotalSec);
       controller.renderFrame();
@@ -1022,7 +1068,7 @@ export default function App() {
       {/* 16:9 Landscape Racing Viewport */}
       <div
         data-testid="landscape-viewport"
-        className="landscape-viewport-frame relative overflow-hidden bg-[#12192c] shadow-[0_0_60px_rgba(0,0,0,0.9)] border border-white/10"
+        className="landscape-viewport-frame relative overflow-hidden bg-[#12192c]"
       >
         {/* Isolated Three.js WebGL Mount */}
         <div ref={mountRef} data-testid="race-canvas-mount" className="absolute inset-0" />
@@ -1143,6 +1189,13 @@ export default function App() {
             muted={muted}
             speedUnit={settings.speedUnit}
             controlMode={settings.controlMode}
+            cameraView={settings.cameraView}
+            onToggleCameraView={() => {
+              soundRef.current?.ensureStarted();
+              soundRef.current?.playUiClick();
+              const nextView = settingsRef.current.cameraView === 'interior' ? 'chase' : 'interior';
+              applySettings({ ...settingsRef.current, cameraView: nextView });
+            }}
             onToggleMute={handleToggleMute}
             onPause={togglePause}
             onOpenSettings={() => {
@@ -1159,10 +1212,6 @@ export default function App() {
             onSliderInput={(norm) => {
               soundRef.current?.ensureStarted();
               sliderTargetRef.current = norm;
-            }}
-            onRunChange={(active) => {
-              soundRef.current?.ensureStarted();
-              touchRunRef.current = active;
             }}
             onBoostChange={(active) => {
               soundRef.current?.ensureStarted();

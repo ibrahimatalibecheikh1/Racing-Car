@@ -2,6 +2,7 @@ export type SoundtrackMood = 'synthwave' | 'turbo' | 'nocturne';
 export type SteeringSensitivity = 'low' | 'normal' | 'high';
 export type SpeedUnit = 'kmh' | 'mph';
 export type ControlMode = 'buttons' | 'wheel' | 'slider';
+export type CameraView = 'interior' | 'chase';
 
 export interface GameSettings {
   musicVolume: number; // 0..1
@@ -9,6 +10,7 @@ export interface GameSettings {
   soundtrackMood: SoundtrackMood;
   steeringSensitivity: SteeringSensitivity;
   controlMode: ControlMode;
+  cameraView: CameraView;
   cameraShake: boolean;
   speedUnit: SpeedUnit;
   carColorHex: number;
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   soundtrackMood: 'synthwave',
   steeringSensitivity: 'normal',
   controlMode: 'buttons',
+  cameraView: 'interior',
   cameraShake: true,
   speedUnit: 'kmh',
   carColorHex: 0xb80e2a,
@@ -56,6 +59,11 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
       ? raw.controlMode
       : DEFAULT_SETTINGS.controlMode;
 
+  const validCameraView: CameraView =
+    raw.cameraView === 'interior' || raw.cameraView === 'chase'
+      ? raw.cameraView
+      : DEFAULT_SETTINGS.cameraView;
+
   const validUnit: SpeedUnit =
     raw.speedUnit === 'kmh' || raw.speedUnit === 'mph' ? raw.speedUnit : DEFAULT_SETTINGS.speedUnit;
 
@@ -69,6 +77,7 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
     soundtrackMood: validMood,
     steeringSensitivity: validSens,
     controlMode: validControl,
+    cameraView: validCameraView,
     cameraShake: typeof raw.cameraShake === 'boolean' ? raw.cameraShake : DEFAULT_SETTINGS.cameraShake,
     speedUnit: validUnit,
     carColorHex: validColor,

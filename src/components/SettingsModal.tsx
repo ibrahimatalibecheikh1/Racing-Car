@@ -3,6 +3,7 @@ import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, Chevr
 import {
   CAR_COLOR_PRESETS,
   DEFAULT_SETTINGS,
+  type CameraView,
   type ControlMode,
   type GameSettings,
   type SoundtrackMood,
@@ -276,6 +277,34 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-300 mb-1.5">
+                  Vue caméra en course
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'interior', label: 'Intérieur (Cockpit)' },
+                      { id: 'chase', label: 'Extérieur (Proche)' },
+                    ] as Array<{ id: CameraView; label: string }>
+                  ).map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      data-testid={`settings-camera-${v.id}`}
+                      onClick={() => update({ cameraView: v.id })}
+                      className={`py-2 px-2 rounded-lg border text-[11px] font-bold transition-all duration-150 active:scale-95 cursor-pointer ${
+                        settings.cameraView === v.id
+                          ? 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_12px_rgba(6,182,212,0.3)]'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {v.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

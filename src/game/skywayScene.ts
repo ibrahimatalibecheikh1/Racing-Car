@@ -14,8 +14,9 @@ import {
 import { createProceduralTextures, drawFlagArtwork, type ProceduralTextures } from './textures';
 import { createSupercarMesh, type CarMeshRig } from './carMesh';
 import { CAR_CATALOG, getEquippedCarSpec, getTerrainForLevel, type PlayerProfile } from './profile';
-import type { RaceWorldState, RacerState } from './raceEngine';
+import { MPS_TO_KMH, type RaceWorldState, type RacerState } from './raceEngine';
 import type { OnlinePlayerAppearance } from '../shared/multiplayerTypes';
+import type { CameraView } from './settings';
 
 const _sample: TrackSample = {
   s: 0,
@@ -86,6 +87,7 @@ export interface SkywaySceneController {
   applyPlayerCustomization: (profile: PlayerProfile) => void;
   applyRemoteCustomization: (racerIndex: number, appearance: OnlinePlayerAppearance) => void;
   setGarageShowcase: (enabled: boolean, yawRad: number, pitchRad?: number) => void;
+  setCameraView: (view: CameraView) => void;
   setCameraShakeEnabled: (enabled: boolean) => void;
   dispose: () => void;
   isSoftwareGl: boolean;
@@ -835,7 +837,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   obstacleTiresInst.frustumCulled = false;
   scene.add(obstacleTiresInst);
 
-  // Winged "Volant" Flight Pickup (now 30% across the track!)
+  // Winged "Volant" Flight Pickup (10% across the track)
   const VOLANT_POOL_MAX = 24;
   const volantGeo = new THREE.BoxGeometry(1.75, 0.24, 0.72);
   const volantMat = new THREE.MeshStandardMaterial({
@@ -1281,11 +1283,188 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   let cameraShakeEnabled = true;
 
   let garageShowcaseEnabled = false;
+  let cameraViewMode: CameraView = 'interior';
   let snapGarageCam = false;
   let targetTurntableYaw = 0.65;
   let currentTurntableYaw = 0.65;
-  let targetTurntablePitch = 0.26;
-  let currentTurntablePitch = 0.26;
+  let targetTurntablePitch = 0.22;
+  let currentTurntablePitch = 0.22;
+
+  // Luxury Hypercar 3D Cockpit Interior (attached to camera so zero clipping/jitter!)
+  const cockpitDisposables: Array<{ dispose: () => void }> = [];
+  const trackCockpit = <T extends { dispose: () => void }>(item: T): T => {
+    cockpitDisposables.push(item);
+    return item;
+  };
+  const cockpitGroup = new THREE.Group();
+  cockpitGroup.visible = false;
+
+  const cockpitDarkMat = trackCockpit(
+    new THREE.MeshStandardMaterial({ color: 0x0b101a, roughness: 0.78, metalness: 0.25 })
+  );
+  const cockpitCarbonMat = trackCockpit(
+    new THREE.MeshStandardMaterial({ color: 0x172032, roughness: 0.42, metalness: 0.58 })
+  );
+  const cockpitTrimMat = trackCockpit(
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.85 })
+  );
+  const cockpitHoodMat = trackCockpit(
+    new THREE.MeshStandardMaterial({ color: 0xb80e2a, roughness: 0.24, metalness: 0.65 })
+  );
+  const cockpitStripeMat = trackCockpit(
+    new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.4 })
+  );
+  const cockpitWheelStripeMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  const cockpitLedMats: THREE.MeshBasicMaterial[] = [];
+
+  // Sloped luxury hood visible straight ahead through the windshield
+  const hoodGeo = trackCockpit(new THREE.BoxGeometry(1.92, 0.09, 1.48));
+  const hoodMesh = new THREE.Mesh(hoodGeo, cockpitHoodMat);
+  hoodMesh.position.set(0, -0.45, -1.72);
+  hoodMesh.rotation.x = 0.07;
+  cockpitGroup.add(hoodMesh);
+
+  const hoodRidgeGeo = trackCockpit(new THREE.BoxGeometry(0.11, 0.025, 1.44));
+  const hoodStripeL = new THREE.Mesh(hoodRidgeGeo, cockpitStripeMat);
+  hoodStripeL.position.set(-0.2, -0.402, -1.72);
+  hoodStripeL.rotation.x = 0.07;
+  const hoodStripeR = new THREE.Mesh(hoodRidgeGeo, cockpitStripeMat);
+  hoodStripeR.position.set(0.2, -0.402, -1.72);
+  hoodStripeR.rotation.x = 0.07;
+  cockpitGroup.add(hoodStripeL, hoodStripeR);
+
+  // Main wide dashboard deck & lower footwell block
+  const dashGeo = trackCockpit(new THREE.BoxGeometry(2.6, 0.24, 0.56));
+  const dashMesh = new THREE.Mesh(dashGeo, cockpitDarkMat);
+  dashMesh.position.set(0, -0.45, -0.92);
+  cockpitGroup.add(dashMesh);
+
+  const dashLipGeo = trackCockpit(new THREE.BoxGeometry(2.4, 0.02, 0.06));
+  const dashLip = new THREE.Mesh(dashLipGeo, cockpitTrimMat);
+  dashLip.position.set(0, -0.33, -0.78);
+  cockpitGroup.add(dashLip);
+
+  // Instrument binnacle hood & glowing digital tach cluster behind wheel
+  const binnacleGeo = trackCockpit(new THREE.BoxGeometry(0.56, 0.12, 0.24));
+  const binnacleMesh = new THREE.Mesh(binnacleGeo, cockpitCarbonMat);
+  binnacleMesh.position.set(0, -0.32, -0.84);
+  cockpitGroup.add(binnacleMesh);
+
+  const clusterScreenGeo = trackCockpit(new THREE.PlaneGeometry(0.46, 0.082));
+  const clusterScreenMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ color: 0x050b16 })
+  );
+  const clusterScreen = new THREE.Mesh(clusterScreenGeo, clusterScreenMat);
+  clusterScreen.position.set(0, -0.315, -0.718);
+  cockpitGroup.add(clusterScreen);
+
+  const ledGeo = trackCockpit(new THREE.BoxGeometry(0.048, 0.022, 0.01));
+  for (let i = 0; i < 7; i++) {
+    const ledMat = trackCockpit(new THREE.MeshBasicMaterial({ color: i < 2 ? 0x22d3ee : 0x1e293b }));
+    cockpitLedMats.push(ledMat);
+    const led = new THREE.Mesh(ledGeo, ledMat);
+    led.position.set(-0.18 + i * 0.06, -0.292, -0.712);
+    cockpitGroup.add(led);
+  }
+
+  // Dynamic racing steering wheel
+  const cockpitWheelGroup = new THREE.Group();
+  cockpitWheelGroup.position.set(0, -0.37, -0.68);
+  cockpitWheelGroup.rotation.x = -0.24;
+
+  const wheelRimGeo = trackCockpit(new THREE.TorusGeometry(0.175, 0.022, 12, 32));
+  const wheelRim = new THREE.Mesh(wheelRimGeo, cockpitCarbonMat);
+  cockpitWheelGroup.add(wheelRim);
+
+  const wheelTopStripeGeo = trackCockpit(new THREE.BoxGeometry(0.032, 0.048, 0.048));
+  const wheelTopStripe = new THREE.Mesh(wheelTopStripeGeo, cockpitWheelStripeMat);
+  wheelTopStripe.position.set(0, 0.175, 0);
+  cockpitWheelGroup.add(wheelTopStripe);
+
+  const spokeHGeo = trackCockpit(new THREE.BoxGeometry(0.32, 0.03, 0.018));
+  const spokeH = new THREE.Mesh(spokeHGeo, cockpitTrimMat);
+  spokeH.position.set(0, -0.015, 0);
+  cockpitWheelGroup.add(spokeH);
+
+  const spokeVGeo = trackCockpit(new THREE.BoxGeometry(0.038, 0.16, 0.018));
+  const spokeV = new THREE.Mesh(spokeVGeo, cockpitTrimMat);
+  spokeV.position.set(0, -0.09, 0);
+  cockpitWheelGroup.add(spokeV);
+
+  const hubGeo = trackCockpit(new THREE.CylinderGeometry(0.056, 0.056, 0.04, 16));
+  hubGeo.rotateX(Math.PI / 2);
+  const hubMesh = new THREE.Mesh(hubGeo, cockpitDarkMat);
+  hubMesh.position.set(0, -0.012, 0.008);
+  cockpitWheelGroup.add(hubMesh);
+
+  cockpitGroup.add(cockpitWheelGroup);
+
+  // Framing carbon A-pillars, thin roof header & central rearview mirror
+  const cockpitPillarGeo = trackCockpit(new THREE.BoxGeometry(0.085, 1.38, 0.12));
+  const pillarL = new THREE.Mesh(cockpitPillarGeo, cockpitCarbonMat);
+  pillarL.position.set(-0.98, 0.1, -0.82);
+  pillarL.rotation.z = -0.3;
+  pillarL.rotation.x = 0.22;
+  const pillarR = new THREE.Mesh(cockpitPillarGeo, cockpitCarbonMat);
+  pillarR.position.set(0.98, 0.1, -0.82);
+  pillarR.rotation.z = 0.3;
+  pillarR.rotation.x = 0.22;
+  cockpitGroup.add(pillarL, pillarR);
+
+  const headerGeo = trackCockpit(new THREE.BoxGeometry(2.4, 0.075, 0.16));
+  const headerBar = new THREE.Mesh(headerGeo, cockpitDarkMat);
+  headerBar.position.set(0, 0.56, -0.78);
+  cockpitGroup.add(headerBar);
+
+  const mirrorStemGeo = trackCockpit(new THREE.BoxGeometry(0.02, 0.075, 0.02));
+  const mirrorStem = new THREE.Mesh(mirrorStemGeo, cockpitTrimMat);
+  mirrorStem.position.set(0, 0.49, -0.76);
+  const mirrorBodyGeo = trackCockpit(new THREE.BoxGeometry(0.24, 0.058, 0.026));
+  const mirrorBody = new THREE.Mesh(mirrorBodyGeo, cockpitCarbonMat);
+  mirrorBody.position.set(0, 0.445, -0.76);
+  cockpitGroup.add(mirrorStem, mirrorBody);
+
+  camera.add(cockpitGroup);
+  scene.add(camera);
+
+  // Sleek glowing 360° showroom turntable platform beneath car in Garage mode
+  const turntableGroup = new THREE.Group();
+  const ttOuterGeo = new THREE.RingGeometry(2.85, 3.12, 64);
+  ttOuterGeo.rotateX(-Math.PI / 2);
+  const ttOuterMat = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.75,
+    side: THREE.DoubleSide,
+  });
+  const ttOuterRing = new THREE.Mesh(ttOuterGeo, ttOuterMat);
+  const ttInnerGeo = new THREE.RingGeometry(2.52, 2.58, 64);
+  ttInnerGeo.rotateX(-Math.PI / 2);
+  const ttInnerMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide,
+  });
+  const ttInnerRing = new THREE.Mesh(ttInnerGeo, ttInnerMat);
+  const ttTickGeo = new THREE.BoxGeometry(0.12, 0.02, 0.55);
+  const ttTickMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.85,
+  });
+  for (let i = 0; i < 4; i++) {
+    const tick = new THREE.Mesh(ttTickGeo, ttTickMat);
+    const angle = (i * Math.PI) / 2;
+    tick.position.set(Math.sin(angle) * 3.0, 0.01, Math.cos(angle) * 3.0);
+    tick.rotation.y = angle;
+    turntableGroup.add(tick);
+  }
+  turntableGroup.add(ttOuterRing, ttInnerRing);
+  turntableGroup.visible = false;
+  scene.add(turntableGroup);
 
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
@@ -1343,8 +1522,13 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         rig.root.visible = false;
         continue;
       }
-      rig.root.visible = true;
       const r = visibleRacers[i];
+      const inCockpitView =
+        !garageShowcaseEnabled &&
+        state.phase !== 'title' &&
+        state.phase !== 'loading' &&
+        cameraViewMode === 'interior';
+      rig.root.visible = !(r.isPlayer && inCockpitView);
       sampleTrackAt(r.s, _sample);
 
       const wx = _sample.x + _sample.rx * r.laneX;
@@ -1363,6 +1547,16 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       rig.chassisGroup.rotation.z = garageShowcaseEnabled && r.isPlayer ? 0 : r.bodyRoll;
       rig.chassisGroup.rotation.y = garageShowcaseEnabled && r.isPlayer ? 0 : -r.steerAngle * 0.22;
       rig.chassisGroup.rotation.x = isFlying ? 0.08 + Math.sin(elapsedSec * 4) * 0.03 : 0;
+
+      if (r.isPlayer && garageShowcaseEnabled) {
+        turntableGroup.visible = true;
+        turntableGroup.position.set(wx, wy + 0.06, wz);
+        turntableGroup.quaternion.copy(_quat);
+        turntableGroup.rotateY(currentTurntableYaw * 0.25);
+        ttOuterMat.opacity = 0.6 + Math.sin(elapsedSec * 3.2) * 0.18;
+      } else if (r.isPlayer) {
+        turntableGroup.visible = false;
+      }
 
       if (r.hitFlashTimer > 0) {
         rig.bodyMaterial.emissive.setHex(0xffffff);
@@ -1688,29 +1882,61 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     sampleTrackAt(player.s, _camSample);
     sampleTrackAt(player.s + 26, _lookSample);
 
+    const inCockpitNow =
+      !garageShowcaseEnabled &&
+      state.phase !== 'title' &&
+      state.phase !== 'loading' &&
+      cameraViewMode === 'interior';
+    cockpitGroup.visible = inCockpitNow;
+
+    if (inCockpitNow) {
+      const speedKmh = player.speedMps * MPS_TO_KMH;
+      const speedNorm = Math.max(0, Math.min(1, (speedKmh - 40) / 280));
+      cockpitWheelGroup.rotation.z = -player.steerAngle * 0.92;
+      const vibY =
+        (state.isBoosting ? 0.008 : 0.003 * speedNorm) * Math.sin(elapsedSec * 52);
+      cockpitGroup.position.set(0, vibY, 0);
+
+      for (let i = 0; i < cockpitLedMats.length; i++) {
+        const thresh = (i + 1) / cockpitLedMats.length;
+        if (state.isBoosting) {
+          cockpitLedMats[i].color.setHex(i >= 5 ? 0xe879f9 : 0x38bdf8);
+        } else if (i < 2 || speedNorm >= thresh * 0.92) {
+          cockpitLedMats[i].color.setHex(
+            i >= 5 ? 0xf43f5e : i >= 3 ? 0xfacc15 : 0x22d3ee
+          );
+        } else {
+          cockpitLedMats[i].color.setHex(0x1e293b);
+        }
+      }
+    }
+
     if (garageShowcaseEnabled) {
-      const damp = 1 - Math.exp(-12 * dt);
-      currentTurntableYaw += (targetTurntableYaw - currentTurntableYaw) * damp;
+      const damp = 1 - Math.exp(-14 * dt);
+      let yawDelta = targetTurntableYaw - currentTurntableYaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      currentTurntableYaw += yawDelta * damp;
       currentTurntablePitch += (targetTurntablePitch - currentTurntablePitch) * damp;
 
       const px = _camSample.x + _camSample.rx * player.laneX;
       const py = _camSample.y + _camSample.ry * player.laneX;
       const pz = _camSample.z + _camSample.rz * player.laneX;
 
-      const orbitRadius = 9.4;
+      const orbitRadius = 8.1;
       const horizR = Math.cos(currentTurntablePitch) * orbitRadius;
       const localX = Math.sin(currentTurntableYaw) * horizR;
       const localZ = Math.cos(currentTurntableYaw) * horizR;
-      const localY = Math.sin(currentTurntablePitch) * orbitRadius + 0.7;
+      const localY = Math.sin(currentTurntablePitch) * orbitRadius + 0.45;
 
       _targetPos.set(
         px + _camSample.rx * localX - _camSample.tx * localZ,
         py + localY,
         pz + _camSample.rz * localX - _camSample.tz * localZ
       );
-      // Aim below car center so the car floats cleanly in the upper-middle area above the Garage dock
-      _lookTarget.set(px, py - 0.85, pz);
-      camera.fov = 56;
+      // Center car + wheels + pilot cleanly in the open upper showcase window above the compact Garage dock
+      _lookTarget.set(px, py - 0.62, pz);
+      camera.fov = 52;
       camera.updateProjectionMatrix();
     } else if (state.phase === 'title' || state.phase === 'loading') {
       const panAngle = Math.sin(elapsedSec * 0.45) * 1.9;
@@ -1722,10 +1948,54 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       _lookTarget.set(_lookSample.x, _lookSample.y + 0.6, _lookSample.z);
       camera.fov = 60;
       camera.updateProjectionMatrix();
+    } else if (inCockpitNow) {
+      const speedKmh = player.speedMps * MPS_TO_KMH;
+      const speedNorm = Math.max(0, Math.min(1, (speedKmh - 120) / 190));
+      const isAirborne = player.flightTimer > 0 || player.altitudeY > 0.35;
+      const eyeHeight = 1.46 + player.altitudeY * 0.98;
+      const lookLane = player.laneX + player.steerAngle * 0.75;
+
+      _targetPos.set(
+        _camSample.x + _camSample.tx * 0.25 + _camSample.rx * player.laneX,
+        _camSample.y + eyeHeight,
+        _camSample.z + _camSample.tz * 0.25 + _camSample.rz * player.laneX
+      );
+      _lookTarget.set(
+        _lookSample.x + _lookSample.rx * lookLane,
+        _lookSample.y + 1.24 + player.altitudeY * 0.95 + (isAirborne ? 0.14 : 0),
+        _lookSample.z + _lookSample.rz * lookLane
+      );
+
+      const targetFov = isAirborne
+        ? 72
+        : state.isBoosting
+          ? 76
+          : state.isDrafting
+            ? 70
+            : 65 + speedNorm * 5;
+      const dampAlpha = 1 - Math.exp(-9 * dt);
+      camera.fov += (targetFov - camera.fov) * dampAlpha;
+      camera.updateProjectionMatrix();
     } else {
-      const chaseDist = state.isBoosting ? 8.2 : 7.2;
-      const chaseHeight = (state.isBoosting ? 2.95 : 3.15) + player.altitudeY * 0.72;
-      const camLane = player.laneX * 0.6;
+      const speedKmh = player.speedMps * MPS_TO_KMH;
+      const speedNorm = Math.max(0, Math.min(1, (speedKmh - 120) / 190));
+      const isAirborne = player.flightTimer > 0 || player.altitudeY > 0.35;
+      const chaseDist =
+        isAirborne
+          ? 6.55
+          : state.isBoosting
+            ? 6.95
+            : 6.45 + speedNorm * 0.4;
+      const altFollow = isAirborne ? 0.96 : 0.78;
+      const chaseHeight =
+        (isAirborne
+          ? 2.55
+          : state.isBoosting
+            ? 2.45
+            : 2.58 + speedNorm * 0.08) +
+        player.altitudeY * altFollow;
+      const camLane = player.laneX * 0.88 - player.steerAngle * 0.35;
+      const lookLeadLane = player.laneX * 0.78 + player.steerAngle * 0.35;
 
       _targetPos.set(
         _camSample.x - _camSample.tx * chaseDist + _camSample.rx * camLane,
@@ -1733,12 +2003,19 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         _camSample.z - _camSample.tz * chaseDist + _camSample.rz * camLane
       );
       _lookTarget.set(
-        _lookSample.x + _lookSample.rx * (player.laneX * 0.28),
-        _lookSample.y + 1.35 + player.altitudeY * 0.65,
-        _lookSample.z + _lookSample.rz * (player.laneX * 0.28)
+        _lookSample.x + _lookSample.rx * lookLeadLane,
+        _lookSample.y + 1.18 + player.altitudeY * (isAirborne ? 0.92 : 0.65),
+        _lookSample.z + _lookSample.rz * lookLeadLane
       );
 
-      const targetFov = player.flightTimer > 0 ? 79 : state.isBoosting ? 77 : state.isDrafting ? 68 : 62;
+      const targetFov =
+        isAirborne
+          ? 70
+          : state.isBoosting
+            ? 72
+            : state.isDrafting
+              ? 66
+              : 58 + speedNorm * 6;
       const dampAlpha = 1 - Math.exp(-8 * dt);
       camera.fov += (targetFov - camera.fov) * dampAlpha;
       camera.updateProjectionMatrix();
@@ -1749,15 +2026,31 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       camLookCurrent.copy(_lookTarget);
       camInitialized = true;
       snapGarageCam = false;
+    } else if (inCockpitNow) {
+      camPosCurrent.copy(_targetPos);
+      camLookCurrent.lerp(_lookTarget, 1 - Math.exp(-22 * dt));
     } else {
-      const posDamp = 1 - Math.exp((garageShowcaseEnabled ? -16 : -10) * dt);
-      const lookDamp = 1 - Math.exp((garageShowcaseEnabled ? -18 : -12) * dt);
+      const posDamp = 1 - Math.exp((garageShowcaseEnabled ? -16 : -11.5) * dt);
+      const lookDamp = 1 - Math.exp((garageShowcaseEnabled ? -18 : -14) * dt);
       camPosCurrent.lerp(_targetPos, posDamp);
       camLookCurrent.lerp(_lookTarget, lookDamp);
     }
 
     camera.position.copy(camPosCurrent);
     camera.lookAt(camLookCurrent);
+
+    if (!garageShowcaseEnabled && state.phase === 'playing') {
+      const dynamicBank = Math.max(
+        -0.06,
+        Math.min(
+          0.06,
+          inCockpitNow
+            ? -player.bodyRoll * 0.34 - player.steerAngle * 0.045
+            : -player.bodyRoll * 0.22 - player.steerAngle * 0.04
+        )
+      );
+      camera.rotation.z += dynamicBank;
+    }
 
     if (cameraShakeEnabled && !garageShowcaseEnabled && state.cameraTrauma > 0.005) {
       const shake = state.cameraTrauma * state.cameraTrauma;
@@ -1858,6 +2151,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     specFlagClothGeo.dispose();
     specPlacardPostGeo.dispose();
     specPlacardGeo.dispose();
+    ttOuterGeo.dispose();
+    ttInnerGeo.dispose();
+    ttTickGeo.dispose();
 
     roadMatAsphalt.dispose();
     roadMatDirt.dispose();
@@ -1885,6 +2181,10 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     obstacleRockMat.dispose();
     obstacleBarrelMat.dispose();
     obstacleTiresMat.dispose();
+    ttOuterMat.dispose();
+    ttInnerMat.dispose();
+    ttTickMat.dispose();
+    cockpitDisposables.forEach((d) => d.dispose());
     volantMat.dispose();
     speedPadMat.dispose();
     shieldMat.dispose();
@@ -1941,6 +2241,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     lastEquippedCharId = profile.equippedCharacterId ?? null;
     rig.bodyMaterial.color.setHex(profile.carColorHex);
     rig.accentMaterial.color.setHex(profile.accentColorHex);
+    cockpitHoodMat.color.setHex(profile.carColorHex);
+    cockpitStripeMat.color.setHex(profile.accentColorHex);
+    cockpitWheelStripeMat.color.setHex(profile.accentColorHex);
     rig.setRimStyle(profile.rimStyle);
     rig.setWingStyle(spec.wingStyle);
     rig.setBodyStyle(spec.bodyStyle);
@@ -1976,6 +2279,13 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     }
   }
 
+  function setCameraView(view: CameraView) {
+    if (cameraViewMode !== view) {
+      cameraViewMode = view;
+      camInitialized = false;
+    }
+  }
+
   function setCameraShakeEnabled(enabled: boolean) {
     cameraShakeEnabled = enabled;
   }
@@ -1988,6 +2298,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     applyPlayerCustomization,
     applyRemoteCustomization,
     setGarageShowcase,
+    setCameraView,
     setCameraShakeEnabled,
     dispose,
     isSoftwareGl,

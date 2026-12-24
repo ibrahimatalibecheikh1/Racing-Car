@@ -55,9 +55,8 @@
 .landscape-viewport-frame {
   width: 100%;
   height: 100%;
-  max-width: 177.78vh;
-  max-height: 56.25vw;
-  aspect-ratio: 16 / 9;
+  max-width: none;
+  max-height: none;
 }
 
 @media (orientation: portrait) and (max-width: 900px) {
@@ -76,8 +75,8 @@
   .landscape-viewport-frame {
     width: 100%;
     height: 100%;
-    max-width: 177.78vw;
-    max-height: 56.25vh;
+    max-width: none;
+    max-height: none;
   }
 }
 

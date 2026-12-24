@@ -317,8 +317,8 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
     const roll = rand();
     const zone = getRoadZoneAt(s);
 
-    // 30% volant (flying wings pickup) rate across track segments
-    if (mode !== 'timetrial' && roll < 0.30) {
+    // 10% volant (flying wings pickup) rate across track segments
+    if (mode !== 'timetrial' && roll < 0.10) {
       items.push({ id: nextId++, kind: 'volant', s, laneX, collected: false });
       // Also spawn occasional road hazard on an alternate lane for lively rhythm
       if (rand() < 0.35) {
@@ -338,7 +338,7 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
       continue;
     }
 
-    const remRoll = mode !== 'timetrial' ? (roll - 0.30) / 0.70 : roll;
+    const remRoll = mode !== 'timetrial' ? (roll - 0.10) / 0.90 : roll;
 
     if (remRoll < Math.min(0.32, diff.obstacleRatio * 0.82)) {
       // Fixed intact obstacle (varied by road zone) + clean alternate lane pickup
@@ -820,9 +820,9 @@ export function stepRaceSimulation(
   }
   {
     const onlineMode = state.mode === 'online';
-    const isRunning = !onlineMode || Boolean(input.runHeld);
+    const isRunning = true;
 
-    // Nitro boost logic (requires car to be running in online mode)
+    // Nitro boost logic
     const canStartBoost = state.isBoosting ? state.nitro > 0.5 : state.nitro >= 10;
     const wantsBoost = isRunning && input.boostHeld && !input.brakeHeld && canStartBoost;
     if (wantsBoost && !state.isBoosting) {
@@ -844,17 +844,13 @@ export function stepRaceSimulation(
       state.nitro = Math.min(state.maxNitro, state.nitro + (baseRegen + draftBonus) * dt);
     }
 
-    const minBrakeMps = onlineMode ? 0 : 95 / MPS_TO_KMH;
+    const minBrakeMps = 95 / MPS_TO_KMH;
     const flightBonusMps = player.flightTimer > 0 ? 45 / MPS_TO_KMH : 0;
-    const sideAccelBonusMps = !onlineMode && input.runHeld ? 16 / MPS_TO_KMH : 0;
     const puncturePenalty = player.punctureTimer > 0 ? 0.56 : 1.0;
 
-    let targetSpeedMps = isRunning ? (normalMaxMps + sideAccelBonusMps + flightBonusMps) * puncturePenalty : 0;
-    let accelRate = isRunning ? (input.runHeld ? 2.15 : 1.45) * state.playerAccelMultiplier : 2.8;
-    if (!isRunning) {
-      targetSpeedMps = 0;
-      accelRate = input.brakeHeld ? 4.5 : 2.6;
-    } else if (input.brakeHeld) {
+    let targetSpeedMps = (normalMaxMps + flightBonusMps) * puncturePenalty;
+    let accelRate = 1.65 * state.playerAccelMultiplier;
+    if (input.brakeHeld) {
       targetSpeedMps = minBrakeMps;
       accelRate = 3.4;
     } else if (player.flightTimer > 0) {

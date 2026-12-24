@@ -640,7 +640,7 @@ test('6 animated drivers include Andingla plus exact EXP/prices, boost EXP, and 
   assert.deepEqual(onlineStatsMaxed, onlineStatsStock, 'online mode equalizes all cars');
 });
 
-test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous animals, and ~30% multi-use volant', async () => {
+test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous animals, and ~10% multi-use volant', async () => {
   const { getRoadZoneAt } = await import('./trackMath');
 
   assert.equal(getRoadZoneAt(200), 'asphalt');
@@ -652,7 +652,7 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous an
   state.phase = 'playing';
 
   const volantCount = state.trackItems.filter((it) => it.kind === 'volant').length;
-  assert.ok(volantCount >= 3, 'volant flight pickup now spawns frequently (~30%)');
+  assert.ok(volantCount >= 1 && volantCount <= 22, 'volant flight pickup spawns at ~10% rate');
 
   const animalItems = state.trackItems.filter((it) => it.kind === 'animal');
   assert.ok(animalItems.length >= 3, 'track spawns dangerous crossing animals');
@@ -685,7 +685,7 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous an
   assert.equal(player.hitFlashTimer, 0, 'flying car clears ground obstacles without crashing');
 });
 
-test('online mode requires holding Courir (runHeld) to start and move, while solo auto-accelerates', () => {
+test('both online and solo modes auto-accelerate smoothly without an Accelerate button', () => {
   const onlineState = createInitialRaceState(null, {
     mode: 'online',
     countdownSec: 0,
@@ -696,48 +696,34 @@ test('online mode requires holding Courir (runHeld) to start and move, while sol
 
   const onlinePlayer = onlineState.racers[0];
   const startS = onlinePlayer.s;
-  assert.equal(onlinePlayer.speedMps, 0, 'online car starts stationary');
 
-  // 1. Without Courir pressed (even with boostHeld: true), car never starts or advances
-  for (let i = 0; i < 45; i++) {
-    stepRaceSimulation(onlineState, 1 / 60, {
-      steerAxis: 1,
-      sliderTargetNormalized: null,
-      runHeld: false,
-      boostHeld: true,
-      brakeHeld: false,
-    });
-  }
-  assert.equal(onlinePlayer.speedMps, 0, 'online car stays at 0 speed until Courir is pressed');
-  assert.equal(onlinePlayer.s, startS, 'online car stays on starting line until Courir is pressed');
-
-  // 2. Pressing & holding Courir launches and accelerates the online car forward
+  // 1. Online mode auto-accelerates even with runHeld omitted / false
   for (let i = 0; i < 60; i++) {
     stepRaceSimulation(onlineState, 1 / 60, {
       steerAxis: 0,
       sliderTargetNormalized: null,
-      runHeld: true,
-      boostHeld: false,
-      brakeHeld: false,
-    });
-  }
-  assert.ok(onlinePlayer.speedMps > 20, 'holding Courir accelerates the car in online mode');
-  assert.ok(onlinePlayer.s > startS + 15, 'holding Courir moves car forward down the track');
-
-  // 3. Releasing Courir decelerates the online car down toward 0
-  const peakSpeed = onlinePlayer.speedMps;
-  for (let i = 0; i < 120; i++) {
-    stepRaceSimulation(onlineState, 1 / 60, {
-      steerAxis: 0,
-      sliderTargetNormalized: null,
       runHeld: false,
       boostHeld: false,
       brakeHeld: false,
     });
   }
-  assert.ok(onlinePlayer.speedMps < peakSpeed * 0.25, 'releasing Courir slows the car back down');
+  assert.ok(onlinePlayer.speedMps > 20, 'online mode auto-accelerates smoothly');
+  assert.ok(onlinePlayer.s > startS + 15, 'online car advances down the track automatically');
 
-  // 4. Solo mode still auto-accelerates even with runHeld: false
+  // 2. Braking slows the online car down to minimum rolling speed
+  const peakSpeed = onlinePlayer.speedMps;
+  for (let i = 0; i < 90; i++) {
+    stepRaceSimulation(onlineState, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      runHeld: false,
+      boostHeld: false,
+      brakeHeld: true,
+    });
+  }
+  assert.ok(onlinePlayer.speedMps < peakSpeed, 'braking slows the car down');
+
+  // 3. Solo mode also auto-accelerates even with runHeld: false
   const soloState = createInitialRaceState(null, { mode: 'solo', countdownSec: 0 });
   soloState.phase = 'playing';
   soloState.trackItems = [];

@@ -12,8 +12,10 @@ import {
   Flame,
   AlertTriangle,
   Crosshair,
+  Eye,
+  Car,
 } from 'lucide-react';
-import type { ControlMode, SpeedUnit } from '../game/settings';
+import type { CameraView, ControlMode, SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
 
 export interface HudDomRefs {
@@ -44,12 +46,13 @@ interface RaceHudProps {
   muted: boolean;
   speedUnit: SpeedUnit;
   controlMode: ControlMode;
+  cameraView: CameraView;
+  onToggleCameraView: () => void;
   onToggleMute: () => void;
   onPause: () => void;
   onOpenSettings: () => void;
   onSteerChange: (axis: number) => void;
   onSliderInput: (normalized: number | null) => void;
-  onRunChange: (active: boolean) => void;
   onBoostChange: (active: boolean) => void;
   onDropSpike: () => void;
 }
@@ -62,18 +65,18 @@ export function RaceHud({
   muted,
   speedUnit,
   controlMode,
+  cameraView,
+  onToggleCameraView,
   onToggleMute,
   onPause,
   onOpenSettings,
   onSteerChange,
   onSliderInput,
-  onRunChange,
   onBoostChange,
   onDropSpike,
 }: RaceHudProps) {
   const [leftHeld, setLeftHeld] = useState(false);
   const [rightHeld, setRightHeld] = useState(false);
-  const [runPressed, setRunPressed] = useState(false);
   const [nitroPressed, setNitroPressed] = useState(false);
   const [wheelAngle, setWheelAngle] = useState(0);
   const [sliderPos, setSliderPos] = useState(0);
@@ -211,6 +214,34 @@ export function RaceHud({
             <button
               type="button"
               tabIndex={-1}
+              data-testid="camera-view-toggle-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleCameraView();
+              }}
+              aria-label={cameraView === 'interior' ? 'Passer en vue extérieure' : 'Passer en vue intérieure'}
+              title={cameraView === 'interior' ? 'Vue Intérieure (C)' : 'Vue Extérieure (C)'}
+              className={`h-7 px-2 rounded border flex items-center gap-1 text-[9px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                cameraView === 'interior'
+                  ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                  : 'bg-[#0c1526]/85 border-white/20 text-slate-200 hover:text-white'
+              }`}
+            >
+              {cameraView === 'interior' ? (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Int.</span>
+                </>
+              ) : (
+                <>
+                  <Car className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Ext.</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleMute();
@@ -270,7 +301,7 @@ export function RaceHud({
               data-testid="hud-speed"
               className="text-[22px] font-black italic leading-none text-white tabular-nums"
             >
-              {mode === 'online' ? '0' : '140'}
+              140
             </span>
             <span className="text-[8px] font-bold tracking-widest uppercase text-cyan-300">
               {speedUnit === 'mph' ? 'MPH' : 'KM/H'}
@@ -515,48 +546,14 @@ export function RaceHud({
               onBoostChange(false);
             }}
             aria-label="Activer le Nitro"
-            className={`px-3.5 h-12 rounded-xl border-2 font-black italic text-[11px] tracking-wider uppercase flex items-center gap-1 shadow-lg transition-transform cursor-pointer shrink-0 ${
+            className={`px-5 h-14 rounded-2xl border-2 font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 shadow-lg transition-transform cursor-pointer shrink-0 ${
               nitroPressed
                 ? 'bg-violet-400 border-white text-slate-950 scale-95 shadow-[0_0_24px_rgba(139,92,246,0.9)]'
                 : 'bg-gradient-to-t from-violet-600 via-cyan-500 to-sky-300 border-cyan-100 text-slate-950'
             }`}
           >
-            <Flame className="w-4 h-4 fill-current shrink-0" />
+            <Flame className="w-5 h-5 fill-current shrink-0" />
             <span>NITRO</span>
-          </button>
-
-          {/* Side Accélérer Button (Required to start/move in online mode; extra boost in solo) */}
-          <button
-            type="button"
-            data-testid={mode === 'online' ? 'online-run-btn' : 'accelerate-btn'}
-            tabIndex={-1}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setRunPressed(true);
-              onRunChange(true);
-            }}
-            onPointerUp={() => {
-              setRunPressed(false);
-              onRunChange(false);
-            }}
-            onPointerCancel={() => {
-              setRunPressed(false);
-              onRunChange(false);
-            }}
-            onPointerLeave={() => {
-              setRunPressed(false);
-              onRunChange(false);
-            }}
-            aria-label="Accélérer"
-            className={`relative z-10 opacity-100 visible h-16 px-5 rounded-2xl font-black italic text-xs tracking-wider uppercase flex flex-col items-center justify-center transition-transform cursor-pointer shrink-0 ${
-              runPressed ? 'btn-courir-solid-active scale-95' : 'btn-courir-solid'
-            }`}
-          >
-            <Zap className="w-5 h-5 fill-[#020617] text-[#020617] shrink-0" />
-            <span className="text-[#020617] leading-none mt-0.5">
-              {mode === 'online' ? 'ACCÉLÉRER' : 'ACCÉLÉRER'}
-            </span>
           </button>
         </div>
       </div>

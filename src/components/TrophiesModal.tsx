@@ -44,51 +44,51 @@ export function TrophiesModal({ profile, onClose }: TrophiesModalProps) {
     <div
       data-testid="trophies-modal"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5 sm:p-4 pointer-events-auto"
+      className="absolute inset-0 z-50 flex items-center justify-center bg-black/82 p-2 sm:p-3 pointer-events-auto overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="trophies-modal-title"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-modal-in w-full max-w-[780px] max-h-[92vh] rounded-2xl border border-amber-400/45 bg-[#081020]/98 shadow-2xl flex flex-col overflow-hidden text-slate-100"
+        className="animate-modal-in w-full max-w-[780px] h-full max-h-full rounded-xl sm:rounded-2xl border border-amber-400/50 bg-[#081020]/98 shadow-2xl flex flex-col overflow-hidden text-slate-100"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-b border-white/10 bg-[#0d172c]/95 shrink-0">
+        {/* Header — always pinned at top with Retour & Close guaranteed visible */}
+        <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2 border-b border-white/10 bg-[#0d172c] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               data-testid="back-trophies-btn"
               onClick={onClose}
               aria-label="Retour"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cyan-400/50 bg-cyan-500/15 hover:bg-cyan-500/25 active:scale-95 text-[10px] font-black uppercase tracking-wider text-cyan-200 cursor-pointer transition-all whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cyan-300/65 bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 text-[10px] font-black uppercase tracking-wider text-cyan-100 cursor-pointer transition-all whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Retour</span>
             </button>
-            <div className="w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-300/60 flex items-center justify-center text-amber-300 shrink-0">
-              <Trophy className="w-4 h-4 fill-amber-300/30" />
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl bg-amber-400/20 border border-amber-300/60 flex items-center justify-center text-amber-300 shrink-0">
+              <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-amber-300/30" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 leading-tight">
               <h2
                 id="trophies-modal-title"
-                className="text-sm sm:text-base font-black italic uppercase tracking-wider text-white truncate"
+                className="text-xs sm:text-base font-black italic uppercase tracking-wider text-white truncate"
               >
                 Trophées &amp; Succès
               </h2>
-              <div className="text-[10px] font-bold text-slate-300 tabular-nums">
-                {unlockedCount} / {totalCount} débloqués · {progressPct}% complété
+              <div className="text-[9px] sm:text-[10px] font-bold text-slate-300 tabular-nums truncate">
+                {unlockedCount} / {totalCount} débloqués · {progressPct}%
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Filter Tabs */}
-            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-900/90 border border-white/10">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-900/90 border border-white/10">
               {(
                 [
                   { id: 'all', label: 'Tous' },
-                  { id: 'unlocked', label: 'Débloqués' },
+                  { id: 'unlocked', label: 'OK' },
                   { id: 'locked', label: 'En cours' },
                 ] as const
               ).map((tab) => (
@@ -97,13 +97,20 @@ export function TrophiesModal({ profile, onClose }: TrophiesModalProps) {
                   type="button"
                   data-testid={`trophies-filter-${tab.id}`}
                   onClick={() => setFilter(tab.id)}
-                  className={`px-2 py-1 rounded-md text-[10px] font-black uppercase tracking-tight cursor-pointer transition-colors whitespace-nowrap ${
+                  className={`px-2 py-1 rounded-md text-[9px] sm:text-[10px] font-black uppercase tracking-tight cursor-pointer transition-colors whitespace-nowrap ${
                     filter === tab.id
                       ? 'bg-amber-400 text-slate-950'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {tab.label}
+                  {tab.label === 'OK' ? (
+                    <>
+                      <span className="sm:hidden">OK</span>
+                      <span className="hidden sm:inline">Débloqués</span>
+                    </>
+                  ) : (
+                    tab.label
+                  )}
                 </button>
               ))}
             </div>
@@ -113,7 +120,7 @@ export function TrophiesModal({ profile, onClose }: TrophiesModalProps) {
               data-testid="close-trophies-btn"
               onClick={onClose}
               aria-label="Fermer les trophées"
-              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer shrink-0"
+              className="p-1.5 rounded-lg border border-white/15 bg-white/10 hover:bg-white/20 active:scale-95 text-slate-100 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -121,7 +128,7 @@ export function TrophiesModal({ profile, onClose }: TrophiesModalProps) {
         </div>
 
         {/* Overall Progress Bar + Quick Profile Stats */}
-        <div className="px-4 py-2 border-b border-white/10 bg-[#0a1324] flex items-center gap-4 shrink-0">
+        <div className="px-3 sm:px-4 py-1.5 border-b border-white/10 bg-[#0a1324] flex items-center gap-3 shrink-0">
           <div className="flex-1 min-w-0">
             <div className="h-2 rounded-full bg-slate-900 overflow-hidden border border-white/10">
               <div
@@ -130,7 +137,7 @@ export function TrophiesModal({ profile, onClose }: TrophiesModalProps) {
               />
             </div>
           </div>
-          <div className="flex items-center gap-3 text-[10px] font-bold text-slate-300 tabular-nums shrink-0">
+          <div className="flex items-center gap-2.5 text-[9px] sm:text-[10px] font-bold text-slate-300 tabular-nums shrink-0 whitespace-nowrap">
             <span>Courses : <strong className="text-white">{profile.stats.racesCompleted}</strong></span>
             <span>Victoires : <strong className="text-amber-300">{profile.stats.soloWins + profile.stats.onlineWins}</strong></span>
             <span>V. max : <strong className="text-cyan-300">{profile.stats.bestTopSpeedKmh} km/h</strong></span>

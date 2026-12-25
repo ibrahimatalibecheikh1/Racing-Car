@@ -106,7 +106,7 @@ export function OnlineLobbyPanel({
   return (
     <div
       data-testid="online-lobby-panel"
-      className="p-2.5 rounded-2xl bg-[#081020]/96 border border-cyan-400/45 flex flex-col gap-2 shadow-2xl animate-panel-rise max-h-[255px] sm:max-h-[300px] overflow-y-auto"
+      className="p-2 rounded-2xl bg-[#081020]/96 border border-cyan-400/45 flex flex-col gap-1.5 shadow-2xl animate-panel-rise max-h-[295px] sm:max-h-[312px] overflow-y-auto"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
@@ -460,51 +460,7 @@ export function OnlineLobbyPanel({
               </div>
             </div>
 
-            {/* Route Selector inside Room (Host chooses, guests see locked choice) */}
-            <div className="px-2 py-1.5 rounded-xl bg-[#0e1930] border border-cyan-400/25">
-              <div className="flex items-center justify-between mb-1">
-                <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-cyan-300 truncate">
-                  <MapPin className="w-2.5 h-2.5 shrink-0" />
-                  <span className="truncate">
-                    {routes[room.trackIndex]?.country ?? 'Sahara'}
-                  </span>
-                </span>
-                <span className="text-[9px] font-bold text-slate-400 shrink-0">
-                  {isHost ? 'Créateur' : 'Fixée'}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1 max-h-[54px] overflow-y-auto pr-0.5">
-                {routes.map((route) => {
-                  const active = room.trackIndex === route.index;
-                  const flag = FLAG_OPTIONS.find((f) => f.id === route.flagId) ?? FLAG_OPTIONS[0];
-                  return (
-                    <button
-                      key={route.id}
-                      type="button"
-                      disabled={!isHost}
-                      data-testid={`lobby-track-${route.index}`}
-                      onClick={() => isHost && onSetTrack(route.index)}
-                      title={`${route.country} — ${route.circuitName}`}
-                      className={`px-1 py-0.5 rounded border text-left flex items-center gap-1 min-w-0 transition-all ${
-                        active
-                          ? 'bg-cyan-500/25 border-cyan-300 text-white'
-                          : 'bg-white/5 border-white/10 text-slate-300'
-                      } ${isHost ? 'cursor-pointer hover:bg-white/15' : 'cursor-default opacity-75'}`}
-                    >
-                      <span
-                        className="w-2 h-1.5 rounded-xs shrink-0"
-                        style={{
-                          background: `linear-gradient(90deg, ${flag.colors[0]} 33%, ${flag.colors[1]} 33% 66%, ${flag.colors[2]} 66%)`,
-                        }}
-                      />
-                      <span className="text-[8px] font-bold truncate">{route.country.split('·')[0].trim()}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Leave / Start Gate */}
+            {/* Leave / Start Gate (kept high & visible inside left column) */}
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -609,6 +565,50 @@ export function OnlineLobbyPanel({
               <div className="px-2 py-1 rounded-lg border border-dashed border-cyan-400/20 text-[9px] text-slate-400 text-center">
                 Places illimitées (∞) · Partagez le code <strong className="text-amber-300">{room.code}</strong>
               </div>
+            </div>
+          </div>
+
+          {/* Full-width 12-Route Selector inside Room (Host chooses, guests see locked choice) */}
+          <div className="col-span-2 px-2 py-1.5 rounded-xl bg-[#0e1930] border border-cyan-400/25">
+            <div className="flex items-center justify-between mb-1">
+              <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-cyan-300 truncate">
+                <MapPin className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">
+                  Route de la course : {routes[room.trackIndex]?.country ?? 'Sahara'}
+                </span>
+              </span>
+              <span className="text-[9px] font-bold text-slate-400 shrink-0">
+                {isHost ? 'Choix du créateur' : 'Fixée par le créateur'}
+              </span>
+            </div>
+            <div className="grid grid-cols-6 gap-1">
+              {routes.map((route) => {
+                const active = room.trackIndex === route.index;
+                const flag = FLAG_OPTIONS.find((f) => f.id === route.flagId) ?? FLAG_OPTIONS[0];
+                return (
+                  <button
+                    key={route.id}
+                    type="button"
+                    disabled={!isHost}
+                    data-testid={`lobby-track-${route.index}`}
+                    onClick={() => isHost && onSetTrack(route.index)}
+                    title={`${route.country} — ${route.circuitName}`}
+                    className={`px-1.5 py-0.5 rounded-lg border text-left flex items-center gap-1 min-w-0 transition-all ${
+                      active
+                        ? 'bg-cyan-500/25 border-cyan-300 text-white shadow-[0_0_8px_rgba(34,211,238,0.28)]'
+                        : 'bg-white/5 border-white/10 text-slate-300'
+                    } ${isHost ? 'cursor-pointer hover:bg-white/15' : 'cursor-default opacity-75'}`}
+                  >
+                    <span
+                      className="w-2.5 h-2 rounded-xs shrink-0 border border-white/25"
+                      style={{
+                        background: `linear-gradient(90deg, ${flag.colors[0]} 33%, ${flag.colors[1]} 33% 66%, ${flag.colors[2]} 66%)`,
+                      }}
+                    />
+                    <span className="text-[9px] font-bold truncate">{route.country.split('·')[0].trim()}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

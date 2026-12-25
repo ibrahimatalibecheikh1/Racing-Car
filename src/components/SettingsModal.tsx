@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, ChevronLeft, ChevronRight, CircleDot, MoveHorizontal } from 'lucide-react';
 import {
   CAR_COLOR_PRESETS,
@@ -37,6 +37,18 @@ const EQ_BARS = [0.6, 0.95, 0.72, 1.0, 0.65, 0.88, 0.52];
 export function SettingsModal({ open, settings, onChange, onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('audio');
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const update = (patch: Partial<GameSettings>) => {
@@ -48,14 +60,18 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
 
   return (
     <div
-      className="absolute inset-0 z-50 flex items-center justify-center p-3 bg-black/80"
+      onClick={onClose}
+      className="absolute inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-black/80 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="animate-modal-in w-full max-w-[540px] max-h-[94%] overflow-y-auto rounded-2xl border border-cyan-400/35 bg-[#0b1222] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.85)]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="animate-modal-in w-full max-w-[540px] max-h-full rounded-2xl border border-cyan-400/35 bg-[#0b1222] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
+      >
         {/* Motorsport Header with Accent Bar */}
-        <div className="relative overflow-hidden px-4 pt-3.5 pb-3 border-b border-white/10 bg-[#101a30]">
+        <div className="relative overflow-hidden px-4 pt-3 pb-2.5 border-b border-white/10 bg-[#101a30] shrink-0">
           <div className="absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r from-[#dc1e3a] via-amber-400 to-cyan-400" />
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -111,7 +127,7 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
         </div>
 
         {/* Tab Body */}
-        <div className="p-4 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 text-xs">
           {activeTab === 'audio' && (
             <div key="audio" className="animate-panel-rise space-y-4">
               {/* Live Animated Sound Equalizer */}
@@ -417,24 +433,25 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
             </div>
           )}
 
-          {/* Footer Controls */}
-          <div className="flex items-center gap-2 pt-4 mt-4 border-t border-white/10">
-            <button
-              type="button"
-              onClick={() => onChange({ ...DEFAULT_SETTINGS })}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 active:scale-95 text-slate-300 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Défaut</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 py-2.5 rounded-lg bg-[#dc1e3a] hover:bg-[#ef2342] active:scale-[0.98] text-white font-black italic uppercase tracking-wider text-xs shadow-[0_6px_18px_rgba(220,30,58,0.4)] transition-all cursor-pointer"
-            >
-              Valider
-            </button>
-          </div>
+        </div>
+
+        {/* Pinned Footer Controls */}
+        <div className="flex items-center gap-2 px-4 py-2.5 border-t border-white/10 bg-[#101a30] shrink-0">
+          <button
+            type="button"
+            onClick={() => onChange({ ...DEFAULT_SETTINGS })}
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 active:scale-95 text-slate-300 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Défaut</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 py-2 rounded-lg bg-[#dc1e3a] hover:bg-[#ef2342] active:scale-[0.98] text-white font-black italic uppercase tracking-wider text-xs shadow-[0_6px_18px_rgba(220,30,58,0.4)] transition-all cursor-pointer"
+          >
+            Valider
+          </button>
         </div>
       </div>
     </div>

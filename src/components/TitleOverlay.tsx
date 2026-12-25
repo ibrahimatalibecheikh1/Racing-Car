@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Settings,
   Volume2,
@@ -168,6 +168,18 @@ export function TitleOverlay({
   const [nameDraft, setNameDraft] = useState(profile.username);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [failedPortraits, setFailedPortraits] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!showPilotageModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowPilotageModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPilotageModal]);
 
   const dragStartRef = useRef<{ x: number; startDeg: number } | null>(null);
   const levelDiff = getLevelDifficultyConfig(profile.currentLevel);
@@ -1212,13 +1224,17 @@ export function TitleOverlay({
       {showPilotageModal && (
         <div
           data-testid="pilotage-modal"
+          onClick={() => setShowPilotageModal(false)}
           role="dialog"
           aria-modal="true"
           aria-labelledby="pilotage-modal-title"
-          className="absolute inset-0 z-50 flex items-center justify-center p-3 bg-black/82 pointer-events-auto"
+          className="absolute inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-black/82 pointer-events-auto overflow-hidden"
         >
-          <div className="animate-modal-in w-full max-w-[680px] max-h-[94%] overflow-y-auto rounded-2xl border border-amber-400/50 bg-[#0b1222] text-slate-100 shadow-2xl p-3.5 flex flex-col gap-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-modal-in w-full max-w-[680px] max-h-full rounded-2xl border border-amber-400/50 bg-[#0b1222] text-slate-100 shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="flex items-center justify-between px-3.5 py-2 border-b border-white/10 bg-[#0e172a] shrink-0">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-lg bg-amber-400/20 border border-amber-300/50 flex items-center justify-center text-amber-300">
                   <Gamepad2 className="w-4 h-4" />
@@ -1237,15 +1253,16 @@ export function TitleOverlay({
                 data-testid="close-pilotage-modal-btn"
                 onClick={() => setShowPilotageModal(false)}
                 aria-label="Fermer"
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 flex flex-col gap-2.5">
             {/* Driving Control Style */}
             <div>
-              <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300 mb-1.5">
+              <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300 mb-1">
                 1. Commande de conduite préférée
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -1359,7 +1376,9 @@ export function TitleOverlay({
               </div>
             </div>
 
-            <div className="flex justify-end pt-1 border-t border-white/10">
+            </div>
+
+            <div className="flex justify-end px-3.5 py-2 border-t border-white/10 bg-[#0e172a] shrink-0">
               <button
                 type="button"
                 onClick={() => setShowPilotageModal(false)}

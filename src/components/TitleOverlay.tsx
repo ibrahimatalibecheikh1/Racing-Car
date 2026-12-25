@@ -223,7 +223,7 @@ export function TitleOverlay({
   };
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3 safe-bottom-dock pointer-events-none">
+    <div className="ios-ui-layer absolute inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3 safe-top-bar safe-bottom-dock pointer-events-none">
       {/* Atmospheric Choice Hub Framing with subtle kinetic speed streaks */}
       {isChoiceHub && (
         <div

@@ -75,7 +75,7 @@ export function StatusModal({
   return (
     <div
       data-testid={mode === 'gameover' ? 'gameover-fullscreen' : 'paused-fullscreen'}
-      className="absolute inset-0 z-30 w-full h-full overflow-hidden bg-[#060b16]/96 flex flex-col justify-between p-4 sm:p-6 text-slate-100"
+      className="absolute inset-0 z-30 w-full h-full overflow-hidden bg-[#060b16]/96 flex flex-col justify-between p-4 sm:p-6 text-slate-100 pointer-events-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="status-modal-title"

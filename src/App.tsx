@@ -1103,8 +1103,9 @@ export default function App() {
         className="landscape-viewport-frame relative overflow-hidden bg-[#12192c]"
       >
         {/* Isolated Three.js WebGL Mount */}
-        <div ref={mountRef} data-testid="race-canvas-mount" className="absolute inset-0" />
+        <div ref={mountRef} data-testid="race-canvas-mount" className="ios-webgl-layer absolute inset-0" />
 
+        <div className="ios-ui-layer absolute inset-0 pointer-events-none">
         <OfflineIndicator />
 
         {phase === 'loading' && <IntroSplash onComplete={completeIntro} />}
@@ -1295,7 +1296,7 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="internet-lost-title"
-            className="absolute inset-0 z-50 flex items-center justify-center p-5 bg-black/82"
+            className="absolute inset-0 z-50 flex items-center justify-center p-5 bg-black/82 pointer-events-auto"
           >
             <div className="w-full max-w-[316px] rounded-2xl border border-rose-400/70 bg-[#0b1222] p-5 text-center shadow-2xl animate-modal-in">
               <div className="mx-auto w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400 flex items-center justify-center text-rose-300">
@@ -1336,6 +1337,7 @@ export default function App() {
             onClose={() => setTrophiesOpen(false)}
           />
         )}
+        </div>
       </div>
     </main>
   );

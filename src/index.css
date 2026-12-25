@@ -16,6 +16,29 @@
     -webkit-user-select: none;
     touch-action: none;
   }
+
+  button {
+    -webkit-appearance: none;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Isolate WebGL canvas from DOM buttons on iPhone iOS Safari */
+.ios-webgl-layer {
+  z-index: 0;
+  isolation: isolate;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+}
+
+.ios-ui-layer {
+  z-index: 20;
+  isolation: isolate;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
 
 .hud-skew-left {
@@ -68,7 +91,9 @@
     width: 100dvh;
     height: 100vw;
     height: 100dvw;
+    -webkit-transform: translate(-50%, -50%) rotate(90deg);
     transform: translate(-50%, -50%) rotate(90deg);
+    -webkit-transform-origin: center center;
     transform-origin: center center;
   }
 
@@ -80,8 +105,16 @@
   }
 }
 
+.safe-top-bar {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
 .safe-bottom-dock {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
 }
 
 .btn-course-solid {
@@ -161,6 +194,22 @@
   box-shadow: none;
 }
 
+.btn-nitro-solid {
+  background-color: #06b6d4;
+  background-image: linear-gradient(0deg, #7c3aed 0%, #06b6d4 52%, #7dd3fc 100%);
+  color: #020617;
+  border: 2px solid #cffafe;
+  box-shadow: 0 6px 18px rgba(6, 182, 212, 0.45);
+}
+
+.btn-nitro-solid-active {
+  background-color: #a78bfa;
+  background-image: linear-gradient(0deg, #8b5cf6 0%, #c4b5fd 100%);
+  color: #020617;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 24px rgba(139, 92, 246, 0.9);
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;
@@ -185,8 +234,8 @@
 
 @keyframes panelRise {
   from {
-    opacity: 0;
-    transform: translateY(10px);
+    opacity: 0.92;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -278,12 +327,12 @@
 
 @keyframes modeCardEnter {
   0% {
-    opacity: 0;
-    transform: translateY(14px) skewX(-6deg) scale(0.96);
+    opacity: 0.92;
+    transform: translateY(10px) scale(0.98);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) skewX(0deg) scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 

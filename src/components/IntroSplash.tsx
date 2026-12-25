@@ -39,7 +39,7 @@ export function IntroSplash({ onComplete }: IntroSplashProps) {
   return (
     <div
       data-testid="intro-splash"
-      className={`absolute inset-0 z-40 flex flex-col items-center justify-center p-6 transition-colors duration-300 ${
+      className={`absolute inset-0 z-40 flex flex-col items-center justify-center p-6 transition-colors duration-300 pointer-events-auto ${
         isBlackReveal ? 'bg-black' : 'bg-[#070b14]'
       }`}
     >

@@ -61,7 +61,7 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
   return (
     <div
       onClick={onClose}
-      className="absolute inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-black/80 overflow-hidden"
+      className="absolute inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-black/80 overflow-hidden pointer-events-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"

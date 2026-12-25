@@ -119,9 +119,9 @@ export function RaceHud({
   };
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col justify-between pointer-events-none select-none">
+    <div className="ios-ui-layer absolute inset-0 z-20 flex flex-col justify-between pointer-events-none select-none">
       {/* Compact 16:9 Landscape Top Telemetry Bar */}
-      <div className="px-3 pt-2 flex items-start justify-between gap-2">
+      <div className="safe-top-bar pb-1 flex items-start justify-between gap-2">
         {/* Top-Left: Position + Track Progress */}
         <div className="flex items-center gap-2">
           <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-3 py-1 shadow-lg flex items-baseline gap-1.5">
@@ -546,10 +546,10 @@ export function RaceHud({
               onBoostChange(false);
             }}
             aria-label="Activer le Nitro"
-            className={`px-5 h-14 rounded-2xl border-2 font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 shadow-lg transition-transform cursor-pointer shrink-0 ${
+            className={`px-5 h-14 rounded-2xl font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 transition-transform cursor-pointer shrink-0 ${
               nitroPressed
-                ? 'bg-violet-400 border-white text-slate-950 scale-95 shadow-[0_0_24px_rgba(139,92,246,0.9)]'
-                : 'bg-gradient-to-t from-violet-600 via-cyan-500 to-sky-300 border-cyan-100 text-slate-950'
+                ? 'btn-nitro-solid-active scale-95'
+                : 'btn-nitro-solid'
             }`}
           >
             <Flame className="w-5 h-5 fill-current shrink-0" />

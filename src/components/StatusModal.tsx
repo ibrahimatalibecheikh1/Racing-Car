@@ -75,7 +75,7 @@ export function StatusModal({
   return (
     <div
       data-testid={mode === 'gameover' ? 'gameover-fullscreen' : 'paused-fullscreen'}
-      className="absolute inset-0 z-30 w-full h-full overflow-hidden bg-[#060b16]/96 flex flex-col justify-between p-4 sm:p-6 text-slate-100 pointer-events-auto"
+      className="absolute inset-0 z-30 w-full h-full overflow-hidden bg-[#060b16]/96 flex flex-col justify-between p-3 sm:p-4 text-slate-100 pointer-events-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="status-modal-title"
@@ -154,19 +154,19 @@ export function StatusModal({
         </div>
       ) : (
         snapshot && (
-          <div className="relative z-10 flex-1 w-full h-full flex flex-col justify-between gap-3 overflow-hidden">
-            {/* Compact Full-Width Main Content Grid — zero vertical scroll */}
-            <div className="flex-1 min-h-0 grid grid-cols-[1fr_1.28fr] gap-4 items-center">
+          <div className="relative z-10 flex-1 w-full h-full min-h-0 flex flex-col justify-between gap-2 overflow-hidden">
+            {/* Compact Full-Width Main Content Grid — pinned row height so buttons never clip */}
+            <div className="flex-1 h-full min-h-0 grid grid-cols-[1fr_1.28fr] grid-rows-[minmax(0,1fr)] gap-3 items-stretch overflow-hidden">
               {/* LEFT COLUMN: Victory/Result Stage + Stars + Rewards */}
-              <div className="h-full rounded-2xl border border-white/10 bg-[#0b1325]/95 p-4 flex flex-col items-center justify-center text-center gap-2">
+              <div className="h-full min-h-0 rounded-2xl border border-white/10 bg-[#0b1325]/95 p-2.5 flex flex-col items-center justify-center text-center gap-1 overflow-y-auto overflow-x-hidden">
                 {isWinner ? (
-                  <div className="relative flex items-center justify-center w-20 h-20" data-testid="winner-trophy-stage">
+                  <div className="relative flex items-center justify-center w-14 h-14 shrink-0" data-testid="winner-trophy-stage">
                     <div
                       aria-hidden="true"
                       className="animate-victory-rays absolute inset-0 rounded-full opacity-45 bg-[conic-gradient(from_0deg,transparent_0deg_25deg,rgba(251,191,36,0.65)_25deg_45deg,transparent_45deg_90deg,rgba(56,189,248,0.45)_90deg_110deg,transparent_110deg_180deg,rgba(251,191,36,0.65)_180deg_200deg,transparent_200deg_270deg,rgba(56,189,248,0.45)_270deg_290deg,transparent_290deg_360deg)]"
                     />
-                    <div className="animate-victory-cup relative w-16 h-16 rounded-full flex items-center justify-center border-2 bg-amber-500/25 border-amber-300 text-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.55)]">
-                      <Trophy className="w-8 h-8 fill-amber-300/35" />
+                    <div className="animate-victory-cup relative w-12 h-12 rounded-full flex items-center justify-center border-2 bg-amber-500/25 border-amber-300 text-amber-300 shadow-[0_0_22px_rgba(251,191,36,0.55)]">
+                      <Trophy className="w-6 h-6 fill-amber-300/35" />
                     </div>
                   </div>
                 ) : (
@@ -193,7 +193,7 @@ export function StatusModal({
 
                 <h2
                   id="status-modal-title"
-                  className={`text-2xl sm:text-3xl font-black italic uppercase tracking-wider leading-tight ${
+                  className={`text-xl sm:text-2xl font-black italic uppercase tracking-wider leading-tight ${
                     isSoloDefeat ? 'text-rose-300' : isWinner ? 'text-amber-300' : 'text-white'
                   }`}
                 >
@@ -202,7 +202,9 @@ export function StatusModal({
                       ? 'Défi Réussi !'
                       : 'Chrono Terminé'
                     : snapshot.mode === 'online'
-                    ? snapshot.position === 1
+                    ? snapshot.onlineStandings?.some((e) => e.forfeited) && snapshot.position === 1
+                      ? 'Victoire · Abandon'
+                      : snapshot.position === 1
                       ? 'Champion !'
                       : `Classé ${snapshot.position}e`
                     : isSoloDefeat
@@ -214,26 +216,26 @@ export function StatusModal({
 
                 {/* 3 Stars */}
                 <div
-                  className="flex items-center justify-center gap-3"
+                  className="flex items-center justify-center gap-2.5 shrink-0"
                   aria-label={`${starsEarned} étoiles sur 3`}
                   data-testid="podium-stars"
                 >
                   {[1, 2, 3].map((slot) => {
                     const earned = slot <= starsEarned;
-                    const sizeClass = isWinner && slot === 2 ? 'w-11 h-11 -translate-y-1' : 'w-9 h-9';
+                    const sizeClass = isWinner && slot === 2 ? 'w-9 h-9 -translate-y-0.5' : 'w-8 h-8';
                     return (
                       <div
                         key={slot}
                         className={`${sizeClass} rounded-full flex items-center justify-center border ${
                           earned
-                            ? `bg-amber-400/25 border-amber-300 text-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.45)] ${
+                            ? `bg-amber-400/25 border-amber-300 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.45)] ${
                                 isWinner ? `animate-victory-star ${starDelays[slot - 1]}` : ''
                               }`
                             : 'bg-slate-900/80 border-white/15 text-slate-600'
                         }`}
                       >
                         <Star
-                          className={`${isWinner && slot === 2 ? 'w-6 h-6' : 'w-4 h-4'} ${
+                          className={`${isWinner && slot === 2 ? 'w-5 h-5' : 'w-4 h-4'} ${
                             earned ? 'fill-amber-300 text-amber-300' : ''
                           }`}
                         />
@@ -275,10 +277,10 @@ export function StatusModal({
                 {newlyUnlockedTrophies.length > 0 && (
                   <div
                     data-testid="unlocked-trophies-banner"
-                    className="mt-1 w-full max-w-[300px] rounded-xl border border-amber-300/65 bg-amber-500/15 px-3 py-1.5 text-left flex flex-col gap-1"
+                    className="mt-0.5 w-full max-w-[300px] rounded-xl border border-amber-300/65 bg-amber-500/15 px-2.5 py-1 text-left flex flex-col gap-0.5 shrink-0"
                   >
-                    <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
-                      <Trophy className="w-3.5 h-3.5 shrink-0 fill-amber-300/35" />
+                    <div className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                      <Trophy className="w-3 h-3 shrink-0 fill-amber-300/35" />
                       <span>
                         {newlyUnlockedTrophies.length === 1
                           ? 'Trophée débloqué !'
@@ -286,7 +288,7 @@ export function StatusModal({
                       </span>
                     </div>
                     <div className="flex flex-col gap-0.5">
-                      {newlyUnlockedTrophies.slice(0, 3).map((t) => (
+                      {newlyUnlockedTrophies.slice(0, 2).map((t) => (
                         <div
                           key={t.id}
                           className="flex items-center justify-between gap-2 text-[10px] font-bold text-amber-100"
@@ -297,9 +299,9 @@ export function StatusModal({
                           </span>
                         </div>
                       ))}
-                      {newlyUnlockedTrophies.length > 3 && (
+                      {newlyUnlockedTrophies.length > 2 && (
                         <span className="text-[9px] font-bold text-amber-200/80">
-                          +{newlyUnlockedTrophies.length - 3} autre(s) trophée(s)
+                          +{newlyUnlockedTrophies.length - 2} autre(s) trophée(s)
                         </span>
                       )}
                     </div>
@@ -308,7 +310,7 @@ export function StatusModal({
               </div>
 
               {/* RIGHT COLUMN: Stats + Standings Table (fits completely with zero scroll) */}
-              <div className="h-full rounded-2xl border border-cyan-400/25 bg-[#0b1325]/95 p-4 flex flex-col justify-between gap-2.5 overflow-hidden">
+              <div className="h-full min-h-0 rounded-2xl border border-cyan-400/25 bg-[#0b1325]/95 p-3 flex flex-col justify-between gap-2 overflow-hidden">
                 {/* 3 Key Telemetry Cards */}
                 <div className="grid grid-cols-3 gap-2.5 text-center shrink-0">
                   <div className="rounded-xl bg-[#13203b] border border-white/10 py-2.5 px-2">
@@ -384,10 +386,19 @@ export function StatusModal({
                               <span className="font-bold text-white truncate">{entry.username}</span>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
-                              {entry.rewardPackName && (
-                                <span className="text-[9px] font-black text-amber-300 bg-amber-400/15 border border-amber-300/35 px-1.5 py-0.5 rounded">
-                                  {entry.rewardPackName}
+                              {entry.forfeited ? (
+                                <span
+                                  data-testid="online-forfeit-badge"
+                                  className="text-[9px] font-black text-rose-200 bg-rose-500/25 border border-rose-400/50 px-1.5 py-0.5 rounded uppercase tracking-wider"
+                                >
+                                  Abandon
                                 </span>
+                              ) : (
+                                entry.rewardPackName && (
+                                  <span className="text-[9px] font-black text-amber-300 bg-amber-400/15 border border-amber-300/35 px-1.5 py-0.5 rounded">
+                                    {entry.rewardPackName}
+                                  </span>
+                                )
                               )}
                               <span className="text-[11px] font-black text-cyan-300 tabular-nums">
                                 {entry.distanceMeters} m

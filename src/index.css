@@ -210,6 +210,22 @@
   box-shadow: 0 0 24px rgba(139, 92, 246, 0.9);
 }
 
+.btn-accel-solid {
+  background-color: #10b981;
+  background-image: linear-gradient(180deg, #34d399 0%, #10b981 55%, #047857 100%);
+  color: #020617;
+  border: 2px solid #a7f3d0;
+  box-shadow: 0 6px 20px rgba(16, 185, 129, 0.52);
+}
+
+.btn-accel-solid-active {
+  background-color: #6ee7b7;
+  background-image: linear-gradient(180deg, #d1fae5 0%, #34d399 100%);
+  color: #020617;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.95);
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;

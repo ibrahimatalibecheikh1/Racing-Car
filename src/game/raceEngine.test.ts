@@ -688,7 +688,7 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, zero animals
   assert.equal(player.hitFlashTimer, 0, 'flying car clears ground obstacles without crashing');
 });
 
-test('both online and solo modes auto-accelerate smoothly without an Accelerate button', () => {
+test('online mode requires Accélérer while solo mode auto-accelerates', () => {
   const onlineState = createInitialRaceState(null, {
     mode: 'online',
     countdownSec: 0,
@@ -700,8 +700,35 @@ test('both online and solo modes auto-accelerate smoothly without an Accelerate 
   const onlinePlayer = onlineState.racers[0];
   const startS = onlinePlayer.s;
 
-  // 1. Online mode auto-accelerates even with runHeld omitted / false
+  // 1. Online mode stays completely stopped when Accélérer (runHeld) is NOT held
   for (let i = 0; i < 60; i++) {
+    stepRaceSimulation(onlineState, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      runHeld: false,
+      boostHeld: true, // even nitro must NOT launch without gas
+      brakeHeld: false,
+    });
+  }
+  assert.equal(onlinePlayer.speedMps, 0, 'online car stays stopped when Accélérer is released');
+  assert.equal(onlinePlayer.s, startS, 'online car does not move without Accélérer');
+
+  // 2. Holding Accélérer launches and accelerates cleanly
+  for (let i = 0; i < 180; i++) {
+    stepRaceSimulation(onlineState, 1 / 60, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      runHeld: true,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  assert.ok(onlinePlayer.speedMps > 55, 'online car accelerates once Accélérer is held');
+  assert.ok(onlinePlayer.s > startS + 80, 'online car advances down the track while accelerating');
+
+  // 3. Releasing Accélérer slows the car back down toward 0
+  const peakSpeed = onlinePlayer.speedMps;
+  for (let i = 0; i < 90; i++) {
     stepRaceSimulation(onlineState, 1 / 60, {
       steerAxis: 0,
       sliderTargetNormalized: null,
@@ -710,23 +737,9 @@ test('both online and solo modes auto-accelerate smoothly without an Accelerate 
       brakeHeld: false,
     });
   }
-  assert.ok(onlinePlayer.speedMps > 20, 'online mode auto-accelerates smoothly');
-  assert.ok(onlinePlayer.s > startS + 15, 'online car advances down the track automatically');
+  assert.ok(onlinePlayer.speedMps < peakSpeed * 0.25, 'releasing Accélérer decelerates firmly');
 
-  // 2. Braking slows the online car down to minimum rolling speed
-  const peakSpeed = onlinePlayer.speedMps;
-  for (let i = 0; i < 90; i++) {
-    stepRaceSimulation(onlineState, 1 / 60, {
-      steerAxis: 0,
-      sliderTargetNormalized: null,
-      runHeld: false,
-      boostHeld: false,
-      brakeHeld: true,
-    });
-  }
-  assert.ok(onlinePlayer.speedMps < peakSpeed, 'braking slows the car down');
-
-  // 3. Solo mode also auto-accelerates even with runHeld: false
+  // 4. Solo mode still auto-accelerates even with runHeld: false
   const soloState = createInitialRaceState(null, { mode: 'solo', countdownSec: 0 });
   soloState.phase = 'playing';
   soloState.trackItems = [];
@@ -741,6 +754,148 @@ test('both online and solo modes auto-accelerate smoothly without an Accelerate 
     });
   }
   assert.ok(soloState.racers[0].s > soloStartS + 15, 'solo mode continues auto-accelerating');
+});
+
+test('online mode equalizes max speed, amplifies car-to-car battle, and forfeits leavers', async () => {
+  const { RoomManager } = await import('../server/roomManager');
+  const { sanitizeProfile } = await import('./profile');
+
+  // Equalized max speed even with maxed engine upgrades
+  const stockState = createInitialRaceState(null, {
+    mode: 'online',
+    countdownSec: 0,
+    seed: 55,
+    profile: sanitizeProfile({ upgrades: { engine: 0, accel: 0, nitro: 0, bombs: 0 } }),
+  });
+  const maxedState = createInitialRaceState(null, {
+    mode: 'online',
+    countdownSec: 0,
+    seed: 55,
+    profile: sanitizeProfile({ upgrades: { engine: 5, accel: 5, nitro: 5, bombs: 5 } }),
+  });
+  stockState.phase = 'playing';
+  maxedState.phase = 'playing';
+  stockState.trackItems = [];
+  maxedState.trackItems = [];
+  for (let i = 0; i < 600; i++) {
+    const inp = { steerAxis: 0, sliderTargetNormalized: null, runHeld: true, boostHeld: false, brakeHeld: false };
+    stepRaceSimulation(stockState, 1 / 60, inp);
+    stepRaceSimulation(maxedState, 1 / 60, inp);
+  }
+  assert.ok(
+    Math.abs(stockState.racers[0].speedMps - maxedState.racers[0].speedMps) < 0.01,
+    'online max speed must be identical across players'
+  );
+
+  // Fierce car-to-car battle shove & sparks
+  const battleState = createInitialRaceState(null, {
+    mode: 'online',
+    countdownSec: 0,
+    seed: 77,
+    onlinePlayers: [
+      {
+        id: 'p1',
+        slotIndex: 0,
+        isHost: true,
+        appearance: {
+          username: 'A',
+          carId: 'veloce-gt',
+          colorHex: 0xff0000,
+          accentHex: 0x111111,
+          rimStyle: 'chrome',
+          flagId: 'sn',
+          customText: 'A',
+          customTextColor: '#ffffff',
+        },
+        s: 100,
+        laneX: 0,
+        speedMps: 60,
+        steerAngle: 0,
+        bodyRoll: 0,
+        isBoosting: false,
+        shieldActive: false,
+        speedBoostActive: false,
+        stunned: false,
+        bombsHit: 0,
+        connected: true,
+      },
+      {
+        id: 'p2',
+        slotIndex: 1,
+        isHost: false,
+        appearance: {
+          username: 'B',
+          carId: 'veloce-gt',
+          colorHex: 0x00ff00,
+          accentHex: 0x111111,
+          rimStyle: 'chrome',
+          flagId: 'fr',
+          customText: 'B',
+          customTextColor: '#ffffff',
+        },
+        s: 100,
+        laneX: 0.9,
+        speedMps: 60,
+        steerAngle: 0,
+        bodyRoll: 0,
+        isBoosting: false,
+        shieldActive: false,
+        speedBoostActive: false,
+        stunned: false,
+        bombsHit: 0,
+        connected: true,
+      },
+    ],
+    localOnlinePlayerId: 'p1',
+  });
+  battleState.phase = 'playing';
+  battleState.trackItems = [];
+  battleState.racers[0].s = 100;
+  battleState.racers[0].laneX = 0;
+  battleState.racers[0].speedMps = 60;
+  battleState.racers[1].s = 100;
+  battleState.racers[1].laneX = 0.9;
+  battleState.racers[1].speedMps = 60;
+  stepRaceSimulation(battleState, 1 / 60, {
+    steerAxis: 0,
+    sliderTargetNormalized: null,
+    runHeld: true,
+    boostHeld: false,
+    brakeHeld: false,
+  });
+  assert.ok(battleState.events.some((e) => e.type === 'bump'), 'side-by-side contact triggers battle bump');
+  assert.ok(battleState.events.some((e) => e.type === 'spark'), 'side-by-side contact triggers battle sparks');
+
+  // RoomManager forfeit on leave during active race
+  const rm = new RoomManager();
+  const baseApp = {
+    username: 'P1',
+    carId: 'veloce-gt',
+    colorHex: 0xff0000,
+    accentHex: 0x111111,
+    rimStyle: 'chrome' as const,
+    flagId: 'sn',
+    customText: 'P1',
+    customTextColor: '#ffffff',
+  };
+  const { room } = rm.createRoom('p1', baseApp, 2, 1000, 0);
+  rm.joinRoom('p2', room.code, { ...baseApp, username: 'P2' }, 1050);
+  const started = rm.startRace('p1', 1100);
+  assert.equal(started.ok, true);
+  // Give leaver higher distance to verify forfeit STILL ranks them last
+  rm.applyTelemetry('p1', { s: 900, laneX: 0, speedMps: 70, steerAngle: 0, bodyRoll: 0, isBoosting: false, shieldActive: false, speedBoostActive: false, stunned: false, topSpeedKmh: 252 });
+  rm.applyTelemetry('p2', { s: 400, laneX: 0, speedMps: 60, steerAngle: 0, bodyRoll: 0, isBoosting: false, shieldActive: false, speedBoostActive: false, stunned: false, topSpeedKmh: 216 });
+
+  const leaveRes = rm.leaveRoom('p1', 5000);
+  assert.ok(leaveRes.finishedRoom, 'leaving during active race immediately finishes the room');
+  assert.equal(leaveRes.finishedRoom.phase, 'finished');
+  assert.ok(leaveRes.standings && leaveRes.standings.length === 2);
+  assert.equal(leaveRes.standings[0].playerId, 'p2', 'remaining player wins automatically');
+  assert.equal(leaveRes.standings[0].forfeited, false);
+  assert.equal(leaveRes.standings[1].playerId, 'p1', 'leaver is strictly ranked last');
+  assert.equal(leaveRes.standings[1].forfeited, true);
+  assert.equal(leaveRes.standings[1].rewardPackName, 'Abandon');
+  assert.equal(leaveRes.standings[1].rewardCoins, 0);
 });
 
 test('rear spike (pointe) punctures rival tires', () => {

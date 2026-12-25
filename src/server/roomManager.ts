@@ -32,6 +32,7 @@ export interface InternalPlayerRecord {
   topSpeedKmh: number;
   bombsHit: number;
   connected: boolean;
+  forfeited?: boolean;
 }
 
 export interface InternalRoom {
@@ -155,6 +156,7 @@ export class RoomManager {
       flying: p.flying,
       bombsHit: p.bombsHit,
       connected: p.connected,
+      forfeited: Boolean(p.forfeited),
     }));
 
     return {
@@ -227,6 +229,7 @@ export class RoomManager {
           topSpeedKmh: 0,
           bombsHit: 0,
           connected: true,
+          forfeited: false,
         },
       ],
     };
@@ -290,6 +293,7 @@ export class RoomManager {
       topSpeedKmh: 0,
       bombsHit: 0,
       connected: true,
+      forfeited: false,
     });
     this.clientRoomMap.set(clientId, code);
     return { ok: true, room };
@@ -298,13 +302,50 @@ export class RoomManager {
   public leaveRoom(
     clientId: string,
     _nowMs: number = Date.now()
-  ): { leftRoom?: InternalRoom; deletedCode?: string } {
+  ): {
+    leftRoom?: InternalRoom;
+    deletedCode?: string;
+    finishedRoom?: InternalRoom;
+    standings?: OnlineStandingEntry[];
+  } {
     const code = this.clientRoomMap.get(clientId);
     if (!code) return {};
     this.clientRoomMap.delete(clientId);
 
     const room = this.rooms.get(code);
     if (!room) return {};
+
+    // If a race is actively running, leaving/disconnecting forfeits the leaver and ends the race immediately.
+    if (room.phase === 'racing') {
+      const leaver = room.players.find((p) => p.id === clientId);
+      if (leaver) {
+        leaver.connected = false;
+        leaver.forfeited = true;
+        leaver.speedMps = 0;
+        leaver.isBoosting = false;
+        leaver.speedBoostActive = false;
+      }
+
+      const anyConnected = room.players.some((p) => p.connected);
+      if (!anyConnected) {
+        this.rooms.delete(code);
+        return { deletedCode: code };
+      }
+
+      room.phase = 'finished';
+      room.raceEndAtMs = Math.min(room.raceEndAtMs, _nowMs);
+      const standings = this.computeStandings(room);
+      room.lastStandings = standings;
+
+      if (room.hostId === clientId) {
+        const nextHost = room.players.find((p) => p.connected);
+        if (nextHost) {
+          room.hostId = nextHost.id;
+        }
+      }
+
+      return { finishedRoom: room, standings };
+    }
 
     room.players = room.players.filter((p) => p.id !== clientId);
     if (room.players.length === 0) {
@@ -406,6 +447,7 @@ export class RoomManager {
       p.flying = false;
       p.topSpeedKmh = 0;
       p.bombsHit = 0;
+      p.forfeited = false;
     });
 
     return { ok: true, room };
@@ -421,6 +463,7 @@ export class RoomManager {
     }
 
     room.phase = 'lobby';
+    room.players = room.players.filter((p) => p.connected);
     room.players.forEach((p, idx) => {
       p.slotIndex = idx;
       const grid = this.getStartGridPos(idx);
@@ -434,6 +477,7 @@ export class RoomManager {
       p.exploded = false;
       p.flying = false;
       p.bombsHit = 0;
+      p.forfeited = false;
     });
     return { ok: true, room };
   }
@@ -533,17 +577,24 @@ export class RoomManager {
   }
 
   public computeStandings(room: InternalRoom): OnlineStandingEntry[] {
-    const sorted = [...room.players].sort((a, b) => b.s - a.s);
+    const sorted = [...room.players].sort((a, b) => {
+      if (Boolean(a.forfeited) !== Boolean(b.forfeited)) {
+        return a.forfeited ? 1 : -1;
+      }
+      return b.s - a.s;
+    });
     return sorted.map((p, idx) => {
       const position = idx + 1;
-      const pack =
-        position === 1
-          ? { name: 'Pack Or Royal', coins: 5000, diamonds: 25 }
-          : position === 2
-          ? { name: 'Pack Argent Luxe', coins: 3000, diamonds: 15 }
-          : position === 3
-          ? { name: 'Pack Bronze Élite', coins: 1800, diamonds: 8 }
-          : { name: 'Pack Participation', coins: 750, diamonds: 3 };
+      const isForfeit = Boolean(p.forfeited);
+      const pack = isForfeit
+        ? { name: 'Abandon', coins: 0, diamonds: 0 }
+        : position === 1
+        ? { name: 'Pack Or Royal', coins: 5000, diamonds: 25 }
+        : position === 2
+        ? { name: 'Pack Argent Luxe', coins: 3000, diamonds: 15 }
+        : position === 3
+        ? { name: 'Pack Bronze Élite', coins: 1800, diamonds: 8 }
+        : { name: 'Pack Participation', coins: 750, diamonds: 3 };
       return {
         playerId: p.id,
         username: p.appearance.username,
@@ -556,6 +607,7 @@ export class RoomManager {
         rewardPackName: pack.name,
         rewardCoins: pack.coins,
         rewardDiamonds: pack.diamonds,
+        forfeited: isForfeit,
       };
     });
   }

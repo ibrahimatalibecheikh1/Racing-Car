@@ -770,18 +770,32 @@ export function stepRaceSimulation(
   state.isDrafting = drafting;
 
   // Forward speed, steering, boost & items
-  const boostMaxMps = 318 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
-  const superPadMaxMps = 345 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
-  const normalMaxMps = (drafting ? 260 : 244) / MPS_TO_KMH + state.playerTopSpeedBonusMps;
+  const onlineMode = state.mode === 'online';
+  // Equalized hard duel bounds for Online mode (identical min & max speed for every car)
+  const ONLINE_MIN_DRIVE_MPS = 120 / MPS_TO_KMH;
+  const ONLINE_NORMAL_MAX_MPS = 265 / MPS_TO_KMH;
+  const ONLINE_BOOST_MAX_MPS = 315 / MPS_TO_KMH;
+  const ONLINE_SUPER_PAD_MAX_MPS = 345 / MPS_TO_KMH;
+
+  const boostMaxMps = onlineMode
+    ? ONLINE_BOOST_MAX_MPS
+    : 318 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
+  const superPadMaxMps = onlineMode
+    ? ONLINE_SUPER_PAD_MAX_MPS
+    : 345 / MPS_TO_KMH + state.playerTopSpeedBonusMps;
+  const normalMaxMps = onlineMode
+    ? drafting
+      ? ONLINE_NORMAL_MAX_MPS + 12 / MPS_TO_KMH
+      : ONLINE_NORMAL_MAX_MPS
+    : (drafting ? 260 : 244) / MPS_TO_KMH + state.playerTopSpeedBonusMps;
 
   if (player.explodedTimer > 0) {
     player.explodedTimer = 0;
   }
   {
-    const onlineMode = state.mode === 'online';
-    const isRunning = true;
+    const isRunning = onlineMode ? Boolean(input.runHeld) : true;
 
-    // Nitro boost logic
+    // Nitro boost logic (online requires holding Accélérer so car cannot launch without gas)
     const canStartBoost = state.isBoosting ? state.nitro > 0.5 : state.nitro >= 10;
     const wantsBoost = isRunning && input.boostHeld && !input.brakeHeld && canStartBoost;
     if (wantsBoost && !state.isBoosting) {
@@ -796,9 +810,9 @@ export function stepRaceSimulation(
     state.isBoosting = wantsBoost;
 
     if (state.isBoosting) {
-      state.nitro = Math.max(0, state.nitro - 25 * dt);
+      state.nitro = Math.max(0, state.nitro - (onlineMode ? 28 : 25) * dt);
     } else {
-      const baseRegen = 6.5;
+      const baseRegen = onlineMode ? 5.5 : 6.5;
       const draftBonus = drafting ? 18.0 : 0;
       state.nitro = Math.min(state.maxNitro, state.nitro + (baseRegen + draftBonus) * dt);
     }
@@ -807,32 +821,56 @@ export function stepRaceSimulation(
     const flightBonusMps = player.flightTimer > 0 ? 45 / MPS_TO_KMH : 0;
     const puncturePenalty = player.punctureTimer > 0 ? 0.56 : 1.0;
 
-    let targetSpeedMps = (normalMaxMps + flightBonusMps) * puncturePenalty;
-    let accelRate = 1.65 * state.playerAccelMultiplier;
-    if (input.brakeHeld) {
+    let targetSpeedMps = isRunning ? (normalMaxMps + flightBonusMps) * puncturePenalty : 0;
+    let accelRate = onlineMode ? 1.85 : 1.65 * state.playerAccelMultiplier;
+    if (onlineMode && !isRunning) {
+      targetSpeedMps = 0;
+      accelRate = 2.8;
+    } else if (input.brakeHeld) {
       targetSpeedMps = minBrakeMps;
       accelRate = 3.4;
     } else if (player.flightTimer > 0) {
       targetSpeedMps = superPadMaxMps + flightBonusMps * 0.5;
-      accelRate = 4.6 * state.playerAccelMultiplier;
+      accelRate = onlineMode ? 4.4 : 4.6 * state.playerAccelMultiplier;
     } else if (player.speedBoostTimer > 0) {
       targetSpeedMps = superPadMaxMps * puncturePenalty;
-      accelRate = 4.2 * state.playerAccelMultiplier;
+      accelRate = onlineMode ? 4.0 : 4.2 * state.playerAccelMultiplier;
     } else if (state.isBoosting) {
       targetSpeedMps = boostMaxMps * puncturePenalty;
-      accelRate = 3.1 * state.playerAccelMultiplier;
+      accelRate = onlineMode ? 3.2 : 3.1 * state.playerAccelMultiplier;
     } else if (player.speedMps < 52) {
-      accelRate = 1.95 * state.playerAccelMultiplier;
+      accelRate = onlineMode ? 2.15 : 1.95 * state.playerAccelMultiplier;
     }
 
     const cornerDrag =
-      player.flightTimer > 0 || !isRunning ? 0 : Math.abs(trackCurv) * player.speedMps * 0.45;
+      player.flightTimer > 0 || !isRunning
+        ? 0
+        : Math.abs(trackCurv) * player.speedMps * (onlineMode ? 0.58 : 0.45);
     player.speedMps +=
       (targetSpeedMps - cornerDrag - player.speedMps) * (1 - Math.exp(-accelRate * dt));
     if (onlineMode) {
-      player.speedMps = Math.max(0, player.speedMps);
-      if (!isRunning && player.speedMps < 0.35) {
-        player.speedMps = 0;
+      if (!isRunning) {
+        player.speedMps = Math.max(0, player.speedMps);
+        if (player.speedMps < 0.35) {
+          player.speedMps = 0;
+        }
+      } else {
+        // Hard equalized duel ceiling & smooth ramp from 0 when accelerating
+        const onlineCapMps =
+          player.flightTimer > 0
+            ? ONLINE_SUPER_PAD_MAX_MPS + flightBonusMps * 0.5
+            : player.speedBoostTimer > 0
+            ? ONLINE_SUPER_PAD_MAX_MPS
+            : state.isBoosting
+            ? ONLINE_BOOST_MAX_MPS
+            : normalMaxMps;
+        if (player.speedMps > onlineCapMps) {
+          player.speedMps = onlineCapMps;
+        }
+        if (!input.brakeHeld && player.punctureTimer <= 0 && player.speedMps >= ONLINE_MIN_DRIVE_MPS * 0.96) {
+          player.speedMps = Math.max(ONLINE_MIN_DRIVE_MPS, player.speedMps);
+        }
+        player.speedMps = Math.max(0, player.speedMps);
       }
     } else {
       player.speedMps = Math.max(18, player.speedMps);
@@ -1239,24 +1277,41 @@ export function stepRaceSimulation(
         const overlapL = minL - Math.abs(dl);
         const involvesPlayer = a.isPlayer || b.isPlayer;
 
+        const battleMode = state.mode === 'online';
+        const latShove = battleMode ? 5.6 : 2.8;
+        const sepBoost = battleMode ? 0.62 : 0.52;
+
         if (overlapL <= overlapS) {
           const pushSign = dl >= 0 ? 1 : -1;
-          a.laneX += pushSign * (overlapL * 0.52);
-          b.laneX -= pushSign * (overlapL * 0.52);
-          a.lateralVel += pushSign * 2.8;
-          b.lateralVel -= pushSign * 2.8;
+          a.laneX += pushSign * (overlapL * sepBoost);
+          b.laneX -= pushSign * (overlapL * sepBoost);
+          a.lateralVel += pushSign * latShove;
+          b.lateralVel -= pushSign * latShove;
+          if (battleMode) {
+            // Fierce side-by-side rubbing slows both slightly and trades momentum
+            const avgS = (a.speedMps + b.speedMps) * 0.5;
+            a.speedMps = Math.max(0, a.speedMps * 0.96 + avgS * 0.02);
+            b.speedMps = Math.max(0, b.speedMps * 0.96 + avgS * 0.02);
+          }
           if (involvesPlayer && a.scrapeCooldown <= 0 && b.scrapeCooldown <= 0) {
-            a.scrapeCooldown = 0.25;
-            b.scrapeCooldown = 0.25;
-            a.hitFlashTimer = 0.06;
-            b.hitFlashTimer = 0.06;
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.35);
+            a.scrapeCooldown = battleMode ? 0.16 : 0.25;
+            b.scrapeCooldown = battleMode ? 0.16 : 0.25;
+            a.hitFlashTimer = battleMode ? 0.11 : 0.06;
+            b.hitFlashTimer = battleMode ? 0.11 : 0.06;
+            state.cameraTrauma = Math.min(1, state.cameraTrauma + (battleMode ? 0.55 : 0.35));
+            state.events.push({
+              type: 'spark',
+              x: pushSign,
+              s: (a.s + b.s) * 0.5,
+              laneX: (a.laneX + b.laneX) * 0.5,
+              intensity: battleMode ? 1 : 0.7,
+            });
             state.events.push({
               type: 'bump',
               x: 0,
               s: (a.s + b.s) * 0.5,
               laneX: (a.laneX + b.laneX) * 0.5,
-              intensity: 0.6,
+              intensity: battleMode ? 0.9 : 0.6,
             });
           }
         } else {
@@ -1265,23 +1320,26 @@ export function stepRaceSimulation(
           rear.s = front.s - minS - 0.05;
           const avgSpeed = (front.speedMps + rear.speedMps) * 0.5;
           const speedDiff = Math.abs(rear.speedMps - front.speedMps);
-          front.speedMps = Math.max(front.speedMps, avgSpeed + 2.5);
+          front.speedMps = Math.max(front.speedMps, avgSpeed + (battleMode ? 4.2 : 2.5));
 
           if (rear.isPlayer && rear.shieldTimer > 0) {
             rear.speedMps = Math.max(rear.speedMps, avgSpeed + 1.5);
           } else {
-            rear.speedMps = Math.max(22, avgSpeed - 3.5);
+            rear.speedMps = Math.max(battleMode ? 14 : 22, avgSpeed - (battleMode ? 5.2 : 3.5));
           }
 
           const nudge = rear.laneX >= front.laneX ? 1 : -1;
-          rear.lateralVel += nudge * 3.5;
+          rear.lateralVel += nudge * (battleMode ? 5.4 : 3.5);
+          if (battleMode) {
+            front.lateralVel -= nudge * 2.6;
+          }
 
           if (involvesPlayer) {
-            front.hitFlashTimer = 0.06;
-            rear.hitFlashTimer = 0.06;
-            const weight = Math.min(1, speedDiff / 18 + 0.35);
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.45 * weight);
-            if (speedDiff > 8) {
+            front.hitFlashTimer = battleMode ? 0.1 : 0.06;
+            rear.hitFlashTimer = battleMode ? 0.1 : 0.06;
+            const weight = Math.min(1, speedDiff / 16 + (battleMode ? 0.55 : 0.35));
+            state.cameraTrauma = Math.min(1, state.cameraTrauma + (battleMode ? 0.65 : 0.45) * weight);
+            if (speedDiff > (battleMode ? 5 : 8)) {
               state.hitstopTimer = 0.04;
             }
             state.events.push({
@@ -1564,14 +1622,15 @@ export function finalizeOnlineRaceState(
   const myEntry = standings.find((e) => e.playerId === localPlayer.id);
   const position = myEntry ? myEntry.position : computePlayerPosition(state.racers, state.playerIndex);
   const totalRacers = Math.max(1, standings.length || state.racers.length);
-  const starsEarned = position === 1 ? 3 : position === 2 ? 2 : position === 3 ? 1 : 0;
-  const levelPassed = position === 1 || (totalRacers >= 3 && position <= 2);
+  const isForfeit = Boolean(myEntry?.forfeited);
+  const starsEarned = isForfeit ? 0 : position === 1 ? 3 : position === 2 ? 2 : position === 3 ? 1 : 0;
+  const levelPassed = !isForfeit && (position === 1 || (totalRacers >= 3 && position <= 2));
 
   const pack = getOnlineRankingRewardPack(position);
-  const rewardCoins = state.coinsCollected + (myEntry?.rewardCoins ?? pack.coins);
-  const rewardDiamonds = myEntry?.rewardDiamonds ?? pack.diamonds;
-  const rewardPackName = myEntry?.rewardPackName ?? pack.packName;
-  const expEarned = computeRaceExpEarned(position, 'online', state.playerProfileSnapshot);
+  const rewardCoins = isForfeit ? 0 : state.coinsCollected + (myEntry?.rewardCoins ?? pack.coins);
+  const rewardDiamonds = isForfeit ? 0 : (myEntry?.rewardDiamonds ?? pack.diamonds);
+  const rewardPackName = isForfeit ? 'Abandon' : (myEntry?.rewardPackName ?? pack.packName);
+  const expEarned = isForfeit ? 0 : computeRaceExpEarned(position, 'online', state.playerProfileSnapshot);
 
   const terrain = getTerrainByIndex(state.onlineTerrainIndex ?? 0);
   const snap: RaceSnapshot = {

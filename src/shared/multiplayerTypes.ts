@@ -36,6 +36,7 @@ export interface OnlinePlayerSummary {
   flying?: boolean;
   bombsHit: number;
   connected: boolean;
+  forfeited?: boolean;
 }
 
 export interface RoomStatePayload {
@@ -65,6 +66,7 @@ export interface OnlineStandingEntry {
   rewardPackName?: string;
   rewardCoins?: number;
   rewardDiamonds?: number;
+  forfeited?: boolean;
 }
 
 export type ClientToServerMessage =

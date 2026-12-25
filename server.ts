@@ -139,12 +139,18 @@ async function startServer() {
         }
 
         case 'room:leave': {
-          const { leftRoom } = roomManager.leaveRoom(clientId, nowMs);
+          const leaveRes = roomManager.leaveRoom(clientId, nowMs);
           sendTo(clientId, { type: 'room:left' });
-          if (leftRoom) {
-            broadcastRoom(leftRoom.code, () => ({
+          if (leaveRes.finishedRoom && leaveRes.standings) {
+            broadcastRoom(leaveRes.finishedRoom.code, () => ({
+              type: 'room:race_finished',
+              room: roomManager.toRoomPayload(leaveRes.finishedRoom!, nowMs),
+              standings: leaveRes.standings!,
+            }));
+          } else if (leaveRes.leftRoom) {
+            broadcastRoom(leaveRes.leftRoom.code, () => ({
               type: 'room:state',
-              room: roomManager.toRoomPayload(leftRoom, nowMs),
+              room: roomManager.toRoomPayload(leaveRes.leftRoom!, nowMs),
             }));
           }
           break;
@@ -342,15 +348,18 @@ async function startServer() {
 
     ws.on('close', () => {
       sockets.delete(clientId);
-      const { leftRoom } = roomManager.leaveRoom(clientId);
-      if (leftRoom) {
-        const nowMs = Date.now();
-        if (leftRoom.phase === 'racing' && leftRoom.players.length === 1) {
-          // If only 1 player remains mid-race, keep them racing or finish cleanly on timer
-        }
-        broadcastRoom(leftRoom.code, () => ({
+      const nowMs = Date.now();
+      const leaveRes = roomManager.leaveRoom(clientId, nowMs);
+      if (leaveRes.finishedRoom && leaveRes.standings) {
+        broadcastRoom(leaveRes.finishedRoom.code, () => ({
+          type: 'room:race_finished',
+          room: roomManager.toRoomPayload(leaveRes.finishedRoom!, nowMs),
+          standings: leaveRes.standings!,
+        }));
+      } else if (leaveRes.leftRoom) {
+        broadcastRoom(leaveRes.leftRoom.code, () => ({
           type: 'room:state',
-          room: roomManager.toRoomPayload(leftRoom, nowMs),
+          room: roomManager.toRoomPayload(leaveRes.leftRoom!, nowMs),
         }));
       }
     });

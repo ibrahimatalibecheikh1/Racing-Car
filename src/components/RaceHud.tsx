@@ -14,6 +14,7 @@ import {
   Crosshair,
   Eye,
   Car,
+  Gauge,
 } from 'lucide-react';
 import type { CameraView, ControlMode, SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
@@ -54,6 +55,7 @@ interface RaceHudProps {
   onSteerChange: (axis: number) => void;
   onSliderInput: (normalized: number | null) => void;
   onBoostChange: (active: boolean) => void;
+  onRunChange?: (active: boolean) => void;
   onDropSpike: () => void;
 }
 
@@ -73,18 +75,22 @@ export function RaceHud({
   onSteerChange,
   onSliderInput,
   onBoostChange,
+  onRunChange,
   onDropSpike,
 }: RaceHudProps) {
   const [leftHeld, setLeftHeld] = useState(false);
   const [rightHeld, setRightHeld] = useState(false);
   const [nitroPressed, setNitroPressed] = useState(false);
+  const [runPressed, setRunPressed] = useState(false);
   const [wheelAngle, setWheelAngle] = useState(0);
   const [sliderPos, setSliderPos] = useState(0);
+  const [joystickPos, setJoystickPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const leftActiveRef = useRef(false);
   const rightActiveRef = useRef(false);
   const wheelDraggingRef = useRef(false);
   const sliderDraggingRef = useRef(false);
+  const joystickDraggingRef = useRef(false);
 
   const syncAxis = () => {
     const axis = (rightActiveRef.current ? 1 : 0) - (leftActiveRef.current ? 1 : 0);
@@ -116,6 +122,30 @@ export function RaceHud({
     const norm = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1));
     setSliderPos(norm);
     onSliderInput(norm);
+  };
+
+  const updateJoystickFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxR = rect.width * 0.36;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR && dist > 0) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    const normX = maxR > 0 ? Math.max(-1, Math.min(1, dx / maxR)) : 0;
+    const normY = maxR > 0 ? Math.max(-1, Math.min(1, dy / maxR)) : 0;
+    setJoystickPos({ x: normX, y: normY });
+    onSteerChange(normX);
+  };
+
+  const resetJoystick = () => {
+    joystickDraggingRef.current = false;
+    setJoystickPos({ x: 0, y: 0 });
+    onSteerChange(0);
   };
 
   return (
@@ -384,9 +414,44 @@ export function RaceHud({
 
       {/* Bottom Side Controls ("en Côte"): Left (< > / Volant / Glisser) | Right (Pointe + Nitro + Accélérer) */}
       <div className="px-3.5 pb-3 safe-bottom-dock flex items-end justify-between gap-3">
-        {/* LEFT SIDE: Steering Controls according to user preference */}
+        {/* LEFT SIDE: Online Joystick OR Solo Steering Controls */}
         <div className="pointer-events-auto flex items-center gap-2 touch-none">
-          {controlMode === 'wheel' ? (
+          {mode === 'online' ? (
+            <div
+              data-testid="online-joystick"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                joystickDraggingRef.current = true;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                updateJoystickFromEvent(e);
+              }}
+              onPointerMove={(e) => {
+                if (joystickDraggingRef.current) updateJoystickFromEvent(e);
+              }}
+              onPointerUp={resetJoystick}
+              onPointerCancel={resetJoystick}
+              onLostPointerCapture={resetJoystick}
+              aria-label="Joystick de déplacement"
+              className="relative w-24 h-24 rounded-full border-2 border-cyan-300/75 bg-[#091224]/82 shadow-[0_6px_22px_rgba(0,0,0,0.55)] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
+            >
+              <div className="absolute inset-2.5 rounded-full border border-white/15 pointer-events-none" />
+              <div className="absolute left-2 top-1/2 -translate-y-1/2 text-cyan-300/55 pointer-events-none">
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </div>
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 text-cyan-300/55 pointer-events-none">
+                <ChevronRight className="w-3.5 h-3.5" />
+              </div>
+              <div
+                className="w-11 h-11 rounded-full border-2 border-white shadow-[0_0_16px_rgba(34,211,238,0.65)] flex items-center justify-center pointer-events-none transition-none"
+                style={{
+                  backgroundColor: Math.abs(joystickPos.x) > 0.15 ? '#22d3ee' : '#0ea5e9',
+                  transform: `translate3d(${joystickPos.x * 24}px, ${joystickPos.y * 14}px, 0)`,
+                }}
+              >
+                <div className="w-3.5 h-3.5 rounded-full bg-white/90" />
+              </div>
+            </div>
+          ) : controlMode === 'wheel' ? (
             <div
               data-testid="wheel-steer-control"
               onPointerDown={(e) => {
@@ -546,7 +611,7 @@ export function RaceHud({
               onBoostChange(false);
             }}
             aria-label="Activer le Nitro"
-            className={`px-5 h-14 rounded-2xl font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 transition-transform cursor-pointer shrink-0 ${
+            className={`px-4 h-14 rounded-2xl font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 transition-transform cursor-pointer shrink-0 ${
               nitroPressed
                 ? 'btn-nitro-solid-active scale-95'
                 : 'btn-nitro-solid'
@@ -555,6 +620,42 @@ export function RaceHud({
             <Flame className="w-5 h-5 fill-current shrink-0" />
             <span>NITRO</span>
           </button>
+
+          {/* Online Hold-to-Accelerate Button ("Accélérer") — car stays stopped until held */}
+          {mode === 'online' && (
+            <button
+              type="button"
+              data-testid="online-accel-btn"
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setRunPressed(true);
+                onRunChange?.(true);
+              }}
+              onPointerUp={() => {
+                setRunPressed(false);
+                onRunChange?.(false);
+              }}
+              onPointerCancel={() => {
+                setRunPressed(false);
+                onRunChange?.(false);
+              }}
+              onLostPointerCapture={() => {
+                setRunPressed(false);
+                onRunChange?.(false);
+              }}
+              aria-label="Accélérer la voiture"
+              className={`px-4 h-16 min-w-[92px] rounded-2xl font-black italic text-xs tracking-wider uppercase flex flex-col items-center justify-center gap-0.5 transition-transform cursor-pointer shrink-0 touch-none ${
+                runPressed
+                  ? 'btn-accel-solid-active scale-95'
+                  : 'btn-accel-solid'
+              }`}
+            >
+              <Gauge className="w-5 h-5 shrink-0" />
+              <span>Accélérer</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

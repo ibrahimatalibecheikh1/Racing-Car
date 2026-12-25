@@ -123,7 +123,9 @@ export default function App() {
   const steerAxisRef = useRef<number>(0);
   const sliderTargetRef = useRef<number | null>(null);
   const touchBoostRef = useRef<boolean>(false);
+  const touchRunRef = useRef<boolean>(false);
   const dropSpikeRef = useRef<boolean>(false);
+  const wakeLockRef = useRef<{ release: () => Promise<void>; released?: boolean } | null>(null);
 
   const hudRefs = useRef<HudDomRefs>({
     positionText: null,
@@ -305,6 +307,7 @@ export default function App() {
       steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
       dropSpikeRef.current = false;
       setIsSearchingMatch(false);
 
@@ -487,6 +490,7 @@ export default function App() {
     steerAxisRef.current = 0;
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
+    touchRunRef.current = false;
     dropSpikeRef.current = false;
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
@@ -644,26 +648,49 @@ export default function App() {
     [applyProfile]
   );
 
-  // Automatic silent landscape rotation on open (no fullscreen exit toast/guide)
+  // Automatic silent landscape rotation + Screen Wake Lock (keeps phone awake during gameplay)
   useEffect(() => {
+    let cancelled = false;
+    const requestWakeLock = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: {
+            request: (type: 'screen') => Promise<{ release: () => Promise<void>; released?: boolean }>;
+          };
+        };
+        if (nav.wakeLock?.request && (!wakeLockRef.current || wakeLockRef.current.released)) {
+          wakeLockRef.current = await nav.wakeLock.request('screen');
+        }
+      } catch {
+        // Safely ignore if Wake Lock API is unsupported or blocked
+      }
+    };
+
     lockLandscapeOrientation();
+    void requestWakeLock();
     const onOrientationWake = () => {
       if (document.visibilityState === 'visible') {
         lockLandscapeOrientation();
+        void requestWakeLock();
       }
     };
     const onFirstGesture = () => {
       lockLandscapeOrientation();
+      void requestWakeLock();
     };
     document.addEventListener('visibilitychange', onOrientationWake);
     window.addEventListener('orientationchange', onOrientationWake);
     window.addEventListener('pointerdown', onFirstGesture, { passive: true, once: true });
     window.addEventListener('touchstart', onFirstGesture, { passive: true, once: true });
     return () => {
+      cancelled = true;
       document.removeEventListener('visibilitychange', onOrientationWake);
       window.removeEventListener('orientationchange', onOrientationWake);
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('touchstart', onFirstGesture);
+      wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
     };
   }, []);
 
@@ -788,6 +815,7 @@ export default function App() {
       steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
       dropSpikeRef.current = false;
     };
 
@@ -842,10 +870,15 @@ export default function App() {
         const dropSpikeJustPressed = dropSpikeRef.current;
         dropSpikeRef.current = false;
 
+        const runHeld =
+          state.mode === 'online'
+            ? touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW')
+            : true;
+
         stepRaceSimulation(state, dt, {
           steerAxis: combinedSteer,
           sliderTargetNormalized: sliderTargetRef.current,
-          runHeld: true,
+          runHeld,
           boostHeld: boost,
           brakeHeld: brake,
           dropSpikeJustPressed,
@@ -1262,6 +1295,10 @@ export default function App() {
             onBoostChange={(active) => {
               soundRef.current?.ensureStarted();
               touchBoostRef.current = active;
+            }}
+            onRunChange={(active) => {
+              soundRef.current?.ensureStarted();
+              touchRunRef.current = active;
             }}
             onDropSpike={() => {
               soundRef.current?.ensureStarted();

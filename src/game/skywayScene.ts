@@ -13,7 +13,7 @@ import {
 } from './trackMath';
 import { createProceduralTextures, drawFlagArtwork, type ProceduralTextures } from './textures';
 import { createSupercarMesh, type CarMeshRig } from './carMesh';
-import { CAR_CATALOG, getEquippedCarSpec, getTerrainForLevel, type PlayerProfile } from './profile';
+import { CAR_CATALOG, getEquippedCarSpec, getTerrainByIndex, getTerrainForLevel, type PlayerProfile } from './profile';
 import { MPS_TO_KMH, type RaceWorldState, type RacerState } from './raceEngine';
 import type { OnlinePlayerAppearance } from '../shared/multiplayerTypes';
 import type { CameraView } from './settings';
@@ -906,72 +906,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   nitroPadInstanced.frustumCulled = false;
   scene.add(nitroPadInstanced);
 
-  // --- Dangerous Road Animals (Lion, Chameau, Phacochère) ---
-  const ANIMAL_POOL_MAX = 14;
-  const animalBodyGeo = new THREE.BoxGeometry(1.55, 0.86, 0.72);
-  const animalHeadGeo = new THREE.BoxGeometry(0.62, 0.56, 0.56);
-  const animalManeGeo = new THREE.BoxGeometry(0.55, 0.78, 0.78);
-  const animalHumpGeo = new THREE.SphereGeometry(0.42, 10, 8);
-  const animalLegGeo = new THREE.CylinderGeometry(0.11, 0.08, 0.88, 6);
-  const animalTuskGeo = new THREE.ConeGeometry(0.06, 0.34, 6);
-  animalTuskGeo.rotateZ(-Math.PI / 2);
-
-  const lionMat = new THREE.MeshStandardMaterial({ color: 0xd99b38, roughness: 0.78, metalness: 0.05 });
-  const lionManeMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.88 });
-  const camelMat = new THREE.MeshStandardMaterial({ color: 0xc29563, roughness: 0.88 });
-  const warthogMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.85 });
-  const tuskMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.3 });
-
-  interface AnimalRig {
-    root: THREE.Group;
-    body: THREE.Mesh;
-    head: THREE.Mesh;
-    mane: THREE.Mesh;
-    hump: THREE.Mesh;
-    tuskL: THREE.Mesh;
-    tuskR: THREE.Mesh;
-    legs: THREE.Mesh[];
-  }
-
-  const animalRigs: AnimalRig[] = Array.from({ length: ANIMAL_POOL_MAX }, () => {
-    const root = new THREE.Group();
-    const body = new THREE.Mesh(animalBodyGeo, lionMat);
-    body.position.set(0, 1.0, 0);
-    body.castShadow = true;
-
-    const head = new THREE.Mesh(animalHeadGeo, lionMat);
-    head.position.set(0.95, 1.38, 0);
-
-    const mane = new THREE.Mesh(animalManeGeo, lionManeMat);
-    mane.position.set(0.72, 1.34, 0);
-
-    const hump = new THREE.Mesh(animalHumpGeo, camelMat);
-    hump.position.set(0, 1.56, 0);
-
-    const tuskL = new THREE.Mesh(animalTuskGeo, tuskMat);
-    tuskL.position.set(1.3, 1.24, -0.22);
-    const tuskR = new THREE.Mesh(animalTuskGeo, tuskMat);
-    tuskR.position.set(1.3, 1.24, 0.22);
-
-    const legCoords: Array<[number, number]> = [
-      [-0.52, -0.22],
-      [-0.52, 0.22],
-      [0.52, -0.22],
-      [0.52, 0.22],
-    ];
-    const legs = legCoords.map(([lx, lz]) => {
-      const leg = new THREE.Mesh(animalLegGeo, lionMat);
-      leg.position.set(lx, 0.44, lz);
-      root.add(leg);
-      return leg;
-    });
-
-    root.add(body, head, mane, hump, tuskL, tuskR);
-    root.visible = false;
-    scene.add(root);
-    return { root, body, head, mane, hump, tuskL, tuskR, legs };
-  });
-
   // --- Rear Tire-Puncture Spike Traps ("Pointe") ---
   const SPIKE_POOL_MAX = 16;
   const spikeBarGeo = new THREE.BoxGeometry(2.2, 0.12, 0.34);
@@ -1418,13 +1352,115 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   headerBar.position.set(0, 0.56, -0.78);
   cockpitGroup.add(headerBar);
 
-  const mirrorStemGeo = trackCockpit(new THREE.BoxGeometry(0.02, 0.075, 0.02));
+  // Helper: create a horizontally flipped PlaneGeometry so rear-camera renders mirror accurately
+  function createMirrorGlassGeo(w: number, h: number): THREE.PlaneGeometry {
+    const geo = trackCockpit(new THREE.PlaneGeometry(w, h));
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) {
+      uv.setX(i, 1 - uv.getX(i));
+    }
+    uv.needsUpdate = true;
+    return geo;
+  }
+
+  // Real-time WebGLRenderTargets for central + left/right wing mirrors
+  const mirrorRtOpts: THREE.RenderTargetOptions = {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: true,
+    stencilBuffer: false,
+  };
+  const centerMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(256, 96, mirrorRtOpts));
+  const leftMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(160, 112, mirrorRtOpts));
+  const rightMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(160, 112, mirrorRtOpts));
+  centerMirrorRt.texture.generateMipmaps = false;
+  leftMirrorRt.texture.generateMipmaps = false;
+  rightMirrorRt.texture.generateMipmaps = false;
+
+  const centerMirrorCam = new THREE.PerspectiveCamera(56, 256 / 96, 0.35, 360);
+  const leftMirrorCam = new THREE.PerspectiveCamera(54, 160 / 112, 0.35, 320);
+  const rightMirrorCam = new THREE.PerspectiveCamera(54, 160 / 112, 0.35, 320);
+
+  const centerMirrorMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ map: centerMirrorRt.texture })
+  );
+  const leftMirrorMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ map: leftMirrorRt.texture })
+  );
+  const rightMirrorMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ map: rightMirrorRt.texture })
+  );
+  const mirrorRimMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  const blindSpotLeftMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ color: 0x1e293b })
+  );
+  const blindSpotRightMat = trackCockpit(
+    new THREE.MeshBasicMaterial({ color: 0x1e293b })
+  );
+
+  // Central Rearview Mirror (positioned cleanly below the top center HUD timer bar on desktop & mobile)
+  const mirrorStemGeo = trackCockpit(new THREE.BoxGeometry(0.02, 0.21, 0.02));
   const mirrorStem = new THREE.Mesh(mirrorStemGeo, cockpitTrimMat);
-  mirrorStem.position.set(0, 0.49, -0.76);
-  const mirrorBodyGeo = trackCockpit(new THREE.BoxGeometry(0.24, 0.058, 0.026));
+  mirrorStem.position.set(0, 0.455, -0.77);
+
+  const centerMirrorGroup = new THREE.Group();
+  centerMirrorGroup.position.set(0, 0.33, -0.76);
+  centerMirrorGroup.scale.setScalar(0.92);
+  const mirrorBodyGeo = trackCockpit(new THREE.BoxGeometry(0.39, 0.125, 0.028));
   const mirrorBody = new THREE.Mesh(mirrorBodyGeo, cockpitCarbonMat);
-  mirrorBody.position.set(0, 0.445, -0.76);
-  cockpitGroup.add(mirrorStem, mirrorBody);
+  const mirrorTrimGeo = trackCockpit(new THREE.BoxGeometry(0.372, 0.107, 0.004));
+  const mirrorTrim = new THREE.Mesh(mirrorTrimGeo, mirrorRimMat);
+  mirrorTrim.position.set(0, 0, 0.013);
+  const centerGlassGeo = createMirrorGlassGeo(0.36, 0.098);
+  const centerGlass = new THREE.Mesh(centerGlassGeo, centerMirrorMat);
+  centerGlass.position.set(0, 0, 0.016);
+  centerMirrorGroup.add(mirrorBody, mirrorTrim, centerGlass);
+  cockpitGroup.add(mirrorStem, centerMirrorGroup);
+
+  // Aerodynamic Left & Right Side Wing Mirrors (visible inside left/right A-pillars)
+  const sideHousingGeo = trackCockpit(new THREE.BoxGeometry(0.245, 0.15, 0.04));
+  const sideTrimGeo = trackCockpit(new THREE.BoxGeometry(0.228, 0.132, 0.004));
+  const sideGlassGeo = createMirrorGlassGeo(0.214, 0.12);
+  const sideArmGeo = trackCockpit(new THREE.BoxGeometry(0.32, 0.026, 0.026));
+  const blindLedGeo = trackCockpit(new THREE.BoxGeometry(0.022, 0.022, 0.01));
+
+  const leftMirrorGroup = new THREE.Group();
+  leftMirrorGroup.position.set(-0.67, -0.095, -0.8);
+  leftMirrorGroup.rotation.y = 0.18;
+  leftMirrorGroup.scale.setScalar(0.88);
+  const leftHousing = new THREE.Mesh(sideHousingGeo, cockpitCarbonMat);
+  const leftTrim = new THREE.Mesh(sideTrimGeo, mirrorRimMat);
+  leftTrim.position.set(0, 0, 0.019);
+  const leftGlass = new THREE.Mesh(sideGlassGeo, leftMirrorMat);
+  leftGlass.position.set(0, 0, 0.022);
+  const leftArm = new THREE.Mesh(sideArmGeo, cockpitDarkMat);
+  leftArm.position.set(-0.22, -0.03, -0.01);
+  const leftBlindLed = new THREE.Mesh(blindLedGeo, blindSpotLeftMat);
+  leftBlindLed.position.set(-0.088, 0.046, 0.023);
+  leftMirrorGroup.add(leftHousing, leftTrim, leftGlass, leftArm, leftBlindLed);
+  cockpitGroup.add(leftMirrorGroup);
+
+  const rightMirrorGroup = new THREE.Group();
+  rightMirrorGroup.position.set(0.67, -0.095, -0.8);
+  rightMirrorGroup.rotation.y = -0.18;
+  rightMirrorGroup.scale.setScalar(0.88);
+  const rightHousing = new THREE.Mesh(sideHousingGeo, cockpitCarbonMat);
+  const rightTrim = new THREE.Mesh(sideTrimGeo, mirrorRimMat);
+  rightTrim.position.set(0, 0, 0.019);
+  const rightGlass = new THREE.Mesh(sideGlassGeo, rightMirrorMat);
+  rightGlass.position.set(0, 0, 0.022);
+  const rightArm = new THREE.Mesh(sideArmGeo, cockpitDarkMat);
+  rightArm.position.set(0.22, -0.03, -0.01);
+  const rightBlindLed = new THREE.Mesh(blindLedGeo, blindSpotRightMat);
+  rightBlindLed.position.set(0.088, 0.046, 0.023);
+  rightMirrorGroup.add(rightHousing, rightTrim, rightGlass, rightArm, rightBlindLed);
+  cockpitGroup.add(rightMirrorGroup);
+
+  const _mirrorSample: TrackSample = { ..._sample };
+  const _mirrorLookSample: TrackSample = { ..._sample };
+  let mirrorsActive = false;
 
   camera.add(cockpitGroup);
   scene.add(camera);
@@ -1482,23 +1518,38 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   }
 
   let activeTerrainIdx = -1;
-  const terrainFloorColors = [0xa87a49, 0x7f4c34, 0x164e52, 0xba8844, 0x0d3b5c];
 
   function syncFromState(state: RaceWorldState, dt: number, elapsedSec: number) {
     const player = state.racers[state.playerIndex];
     gantryGroup.visible = state.mode !== 'online';
-    const terrain = getTerrainForLevel(state.level);
+    const terrain =
+      state.mode === 'online' && state.onlineTerrainIndex !== undefined
+        ? getTerrainByIndex(state.onlineTerrainIndex)
+        : getTerrainForLevel(state.level);
     if (terrain.index !== activeTerrainIdx) {
       activeTerrainIdx = terrain.index;
       scene.background = new THREE.Color(terrain.skyHex);
+      skyMat.color.setHex(terrain.skyTintHex);
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.setHex(terrain.fogHex);
+        scene.fog.density = terrain.nightMode ? 0.0023 : 0.0019;
       }
       sunHaloMat.color.setHex(terrain.sunHex);
       sunMat.color.setHex(terrain.sunHex).lerp(new THREE.Color(0xffffff), 0.45);
-      terrainFloorMat.color.setHex(
-        terrainFloorColors[terrain.index % terrainFloorColors.length]
-      );
+      terrainFloorMat.color.setHex(terrain.groundHex);
+      railMat.emissive.setHex(terrain.railHex);
+      railMat.emissiveIntensity = terrain.nightMode ? 1.45 : 0.95;
+      lampHeadMat.color.setHex(terrain.lampHex);
+      concreteMat.color.setHex(terrain.concreteHex);
+      bldgMat.color.setHex(terrain.bldgTintHex);
+      bldgMat.emissiveIntensity = terrain.nightMode ? 1.3 : 0.72;
+      roadMatAsphalt.color.setHex(terrain.roadTintHex);
+      duneMat.color.setHex(terrain.duneHex);
+      dunes.visible = terrain.hasDunes;
+      hemiLight.color.setHex(terrain.nightMode ? 0x5c85d6 : 0x99c4ff);
+      hemiLight.intensity = terrain.nightMode ? 0.72 : 1.05;
+      sunKeyLight.color.setHex(terrain.sunHex);
+      sunKeyLight.intensity = terrain.nightMode ? 1.2 : 1.88;
     }
 
     // 1. Place racers (hide rival cars during Garage 360° showroom; pool nearest 7 rivals if unlimited online room >8)
@@ -1606,7 +1657,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       hideAllInstances(shieldInstanced, ITEM_POOL_MAX);
       hideAllInstances(coinInstanced, ITEM_POOL_MAX * 2);
       hideAllInstances(nitroPadInstanced, ITEM_POOL_MAX);
-      for (const a of animalRigs) a.root.visible = false;
       for (const sp of spikeRigs) sp.visible = false;
     } else {
       let barIdx = 0;
@@ -1618,7 +1668,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       let shieldIdx = 0;
       let coinIdx = 0;
       let nitroIdx = 0;
-      let animalIdx = 0;
 
       for (let i = 0; i < state.trackItems.length; i++) {
         const item = state.trackItems[i];
@@ -1661,28 +1710,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
             _mat4.compose(_pos, _quat, _scale);
             obstacleBarrierInst.setMatrixAt(barIdx++, _mat4);
           }
-        } else if (item.kind === 'animal' && animalIdx < ANIMAL_POOL_MAX) {
-          const aRig = animalRigs[animalIdx++];
-          aRig.root.visible = true;
-          const variant = item.animalVariant ?? 'lion';
-          const mat = variant === 'camel' ? camelMat : variant === 'warthog' ? warthogMat : lionMat;
-          aRig.body.material = mat;
-          aRig.head.material = mat;
-          aRig.legs.forEach((lg) => {
-            lg.material = mat;
-          });
-          aRig.mane.visible = variant === 'lion';
-          aRig.hump.visible = variant === 'camel';
-          aRig.tuskL.visible = variant === 'warthog';
-          aRig.tuskR.visible = variant === 'warthog';
-          const sc = variant === 'camel' ? 1.25 : variant === 'warthog' ? 0.85 : 1.05;
-          aRig.root.scale.set(sc, sc, sc);
-          aRig.root.position.set(ix, iy + Math.abs(Math.sin(elapsedSec * 7 + item.id)) * 0.14, iz);
-          const dirSign = Math.cos(elapsedSec * 1.35 + (item.animalPhase ?? 0)) * (item.animalDir ?? 1) >= 0 ? 0 : Math.PI;
-          aRig.root.rotation.set(0, -_sample.heading + dirSign, 0);
-          aRig.legs.forEach((lg, lIdx) => {
-            lg.rotation.z = Math.sin(elapsedSec * 11 + lIdx * Math.PI * 0.5) * 0.38;
-          });
         } else if (item.kind === 'volant' && volantIdx < VOLANT_POOL_MAX) {
           _pos.set(ix, iy + 1.05 + Math.sin(elapsedSec * 4.2) * 0.16, iz);
           _euler.set(0.18, elapsedSec * 2.5, Math.sin(elapsedSec * 3.5) * 0.15);
@@ -1734,7 +1761,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       for (let i = shieldIdx; i < ITEM_POOL_MAX; i++) shieldInstanced.setMatrixAt(i, _mat4);
       for (let i = coinIdx; i < ITEM_POOL_MAX * 2; i++) coinInstanced.setMatrixAt(i, _mat4);
       for (let i = nitroIdx; i < ITEM_POOL_MAX; i++) nitroPadInstanced.setMatrixAt(i, _mat4);
-      for (let i = animalIdx; i < ANIMAL_POOL_MAX; i++) animalRigs[i].root.visible = false;
 
       // Sync active dropped rear spike traps ("Pointe")
       let spikeVisIdx = 0;
@@ -1840,8 +1866,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
         spawnSparkBurst(ex, ey + 0.8, ez, 20, 0x38bdf8);
       } else if (ev.type === 'spike_drop' || ev.type === 'spike_hit') {
         spawnSparkBurst(ex, ey + 0.25, ez, 18, 0xef4444);
-      } else if (ev.type === 'animal_hit') {
-        spawnSparkBurst(ex, ey + 0.65, ez, 20, 0xf97316);
       } else if (ev.type === 'respawn') {
         spawnSparkBurst(ex, ey + 0.5, ez, 14, 0x38bdf8);
       }
@@ -1909,6 +1933,71 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
           cockpitLedMats[i].color.setHex(0x1e293b);
         }
       }
+
+      // Position real-time rear-view & side wing mirror cameras behind player car
+      const backS = Math.max(0, player.s - 0.8);
+      const backLookS = Math.max(0, player.s - 42);
+      sampleTrackAt(backS, _mirrorSample);
+      sampleTrackAt(backLookS, _mirrorLookSample);
+
+      const mirrorY = 1.52 + player.altitudeY * 0.98;
+      const mirrorLookY = 1.1 + player.altitudeY * 0.92;
+
+      centerMirrorCam.position.set(
+        _mirrorSample.x + _mirrorSample.rx * player.laneX,
+        _mirrorSample.y + mirrorY,
+        _mirrorSample.z + _mirrorSample.rz * player.laneX
+      );
+      centerMirrorCam.lookAt(
+        _mirrorLookSample.x + _mirrorLookSample.rx * player.laneX,
+        _mirrorLookSample.y + mirrorLookY,
+        _mirrorLookSample.z + _mirrorLookSample.rz * player.laneX
+      );
+
+      const leftCamLane = player.laneX - 1.5;
+      const leftLookLane = player.laneX - 7.8;
+      leftMirrorCam.position.set(
+        _mirrorSample.x + _mirrorSample.rx * leftCamLane,
+        _mirrorSample.y + mirrorY - 0.16,
+        _mirrorSample.z + _mirrorSample.rz * leftCamLane
+      );
+      leftMirrorCam.lookAt(
+        _mirrorLookSample.x + _mirrorLookSample.rx * leftLookLane,
+        _mirrorLookSample.y + mirrorLookY - 0.1,
+        _mirrorLookSample.z + _mirrorLookSample.rz * leftLookLane
+      );
+
+      const rightCamLane = player.laneX + 1.5;
+      const rightLookLane = player.laneX + 7.8;
+      rightMirrorCam.position.set(
+        _mirrorSample.x + _mirrorSample.rx * rightCamLane,
+        _mirrorSample.y + mirrorY - 0.16,
+        _mirrorSample.z + _mirrorSample.rz * rightCamLane
+      );
+      rightMirrorCam.lookAt(
+        _mirrorLookSample.x + _mirrorLookSample.rx * rightLookLane,
+        _mirrorLookSample.y + mirrorLookY - 0.1,
+        _mirrorLookSample.z + _mirrorLookSample.rz * rightLookLane
+      );
+
+      // Update blind-spot proximity alert LEDs on left & right wing mirrors
+      let leftAlert = false;
+      let rightAlert = false;
+      for (const r of state.racers) {
+        if (r.isPlayer) continue;
+        const ds = r.s - player.s;
+        if (ds >= -28 && ds <= 3) {
+          const dl = r.laneX - player.laneX;
+          if (dl < -0.55) leftAlert = true;
+          else if (dl > 0.55) rightAlert = true;
+        }
+      }
+      const blinkOn = Math.sin(elapsedSec * 14) > 0;
+      blindSpotLeftMat.color.setHex(leftAlert ? (blinkOn ? 0xf59e0b : 0xef4444) : 0x1e293b);
+      blindSpotRightMat.color.setHex(rightAlert ? (blinkOn ? 0xf59e0b : 0xef4444) : 0x1e293b);
+      mirrorsActive = true;
+    } else {
+      mirrorsActive = false;
     }
 
     if (garageShowcaseEnabled) {
@@ -2075,6 +2164,32 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   }
 
   function renderFrame() {
+    if (mirrorsActive && cockpitGroup.visible) {
+      const prevShadowAuto = renderer.shadowMap.autoUpdate;
+      const prevSkyPosX = skyDome.position.x;
+      const prevSkyPosY = skyDome.position.y;
+      const prevSkyPosZ = skyDome.position.z;
+
+      renderer.shadowMap.autoUpdate = false;
+      cockpitGroup.visible = false;
+
+      skyDome.position.copy(centerMirrorCam.position);
+      renderer.setRenderTarget(centerMirrorRt);
+      renderer.render(scene, centerMirrorCam);
+
+      skyDome.position.copy(leftMirrorCam.position);
+      renderer.setRenderTarget(leftMirrorRt);
+      renderer.render(scene, leftMirrorCam);
+
+      skyDome.position.copy(rightMirrorCam.position);
+      renderer.setRenderTarget(rightMirrorRt);
+      renderer.render(scene, rightMirrorCam);
+
+      renderer.setRenderTarget(null);
+      skyDome.position.set(prevSkyPosX, prevSkyPosY, prevSkyPosZ);
+      cockpitGroup.visible = true;
+      renderer.shadowMap.autoUpdate = prevShadowAuto;
+    }
     renderer.render(scene, camera);
   }
 
@@ -2190,17 +2305,6 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     shieldMat.dispose();
     coinMat.dispose();
     nitroPadMat.dispose();
-    animalBodyGeo.dispose();
-    animalHeadGeo.dispose();
-    animalManeGeo.dispose();
-    animalHumpGeo.dispose();
-    animalLegGeo.dispose();
-    animalTuskGeo.dispose();
-    lionMat.dispose();
-    lionManeMat.dispose();
-    camelMat.dispose();
-    warthogMat.dispose();
-    tuskMat.dispose();
     spikeBarGeo.dispose();
     spikeConeGeo.dispose();
     spikeTipGeo.dispose();

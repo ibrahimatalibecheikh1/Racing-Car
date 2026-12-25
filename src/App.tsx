@@ -45,8 +45,14 @@ import { TitleOverlay, type HubTab } from './components/TitleOverlay';
 import { RaceHud, type HudDomRefs } from './components/RaceHud';
 import { StatusModal } from './components/StatusModal';
 import { SettingsModal } from './components/SettingsModal';
+import { TrophiesModal } from './components/TrophiesModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnlineRaceClient, profileToAppearance } from './network/onlineClient';
+import {
+  evaluatePassiveTrophies,
+  evaluateTrophiesAfterRace,
+  type TrophySpec,
+} from './game/trophies';
 import type { RoomDurationMinutes, RoomStatePayload } from './shared/multiplayerTypes';
 import { WifiOff, Home } from 'lucide-react';
 
@@ -71,23 +77,7 @@ function saveStoredBestTime(ms: number): void {
   }
 }
 
-function requestFullscreenLandscape(includeFullscreen = true): void {
-  if (includeFullscreen) {
-    try {
-      const docEl = document.documentElement as HTMLElement & {
-        webkitRequestFullscreen?: () => Promise<void> | void;
-      };
-      if (!document.fullscreenElement) {
-        if (typeof docEl.requestFullscreen === 'function') {
-          Promise.resolve(docEl.requestFullscreen({ navigationUI: 'hide' })).catch(() => {});
-        } else if (typeof docEl.webkitRequestFullscreen === 'function') {
-          Promise.resolve(docEl.webkitRequestFullscreen()).catch(() => {});
-        }
-      }
-    } catch {
-      // ignore fullscreen errors
-    }
-  }
+function lockLandscapeOrientation(): void {
   try {
     const orientation = (
       typeof screen !== 'undefined' ? screen.orientation : undefined
@@ -95,6 +85,22 @@ function requestFullscreenLandscape(includeFullscreen = true): void {
     orientation?.lock?.('landscape')?.catch(() => {});
   } catch {
     // ignore orientation lock errors
+  }
+  try {
+    const legacyScreen = screen as Screen & {
+      lockOrientation?: (orientation: string | string[]) => boolean;
+      mozLockOrientation?: (orientation: string | string[]) => boolean;
+      msLockOrientation?: (orientation: string | string[]) => boolean;
+    };
+    if (typeof legacyScreen.lockOrientation === 'function') {
+      legacyScreen.lockOrientation('landscape');
+    } else if (typeof legacyScreen.mozLockOrientation === 'function') {
+      legacyScreen.mozLockOrientation('landscape');
+    } else if (typeof legacyScreen.msLockOrientation === 'function') {
+      legacyScreen.msLockOrientation('landscape');
+    }
+  } catch {
+    // ignore legacy orientation lock errors
   }
 }
 
@@ -149,6 +155,8 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [bestTimeMs, setBestTimeMs] = useState<number | null>(initialBest);
   const [finishSnapshot, setFinishSnapshot] = useState<RaceSnapshot | null>(null);
+  const [newlyUnlockedTrophies, setNewlyUnlockedTrophies] = useState<TrophySpec[]>([]);
+  const [trophiesOpen, setTrophiesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(initialSettings);
   const [profile, setProfile] = useState<PlayerProfile>(initialProfile);
@@ -242,7 +250,7 @@ export default function App() {
       setActiveHubTab('race');
       sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
-      requestFullscreenLandscape();
+      lockLandscapeOrientation();
       soundRef.current?.ensureStarted();
       keysHeldRef.current.clear();
       steerAxisRef.current = 0;
@@ -264,6 +272,7 @@ export default function App() {
       soundRef.current?.playCountdownBeep(false);
       sceneRef.current?.applyPlayerCustomization(profileRef.current);
       setFinishSnapshot(null);
+      setNewlyUnlockedTrophies([]);
       syncBodyState('playing');
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -290,7 +299,7 @@ export default function App() {
       setInternetLostModal(false);
       sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
-      requestFullscreenLandscape();
+      lockLandscapeOrientation();
       soundRef.current?.ensureStarted();
       keysHeldRef.current.clear();
       steerAxisRef.current = 0;
@@ -302,6 +311,7 @@ export default function App() {
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
         mode: 'online',
         level: 1,
+        terrainIndex: room.trackIndex,
         profile: profileRef.current,
         seed: room.seed,
         countdownSec: Math.max(2.5, room.countdownMs / 1000),
@@ -323,6 +333,7 @@ export default function App() {
 
       soundRef.current?.playCountdownBeep(false);
       setFinishSnapshot(null);
+      setNewlyUnlockedTrophies([]);
       syncBodyState('playing');
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -417,16 +428,22 @@ export default function App() {
 
             const prevP = profileRef.current;
             const nextExp = prevP.exp + snap.expEarned;
-            const updatedProfile: PlayerProfile = {
+            const baseUpdatedProfile: PlayerProfile = {
               ...prevP,
               coins: prevP.coins + snap.rewardCoins,
               diamonds: prevP.diamonds + snap.rewardDiamonds,
               exp: nextExp,
               driverLevel: computeDriverLevelFromExp(nextExp),
             };
-            profileRef.current = updatedProfile;
-            setProfile(updatedProfile);
-            saveProfile(updatedProfile);
+            const trophyRes = evaluateTrophiesAfterRace(
+              baseUpdatedProfile,
+              snap,
+              gameStateRef.current.flightUsedInRace
+            );
+            profileRef.current = trophyRes.profile;
+            setProfile(trophyRes.profile);
+            saveProfile(trophyRes.profile);
+            setNewlyUnlockedTrophies(trophyRes.newlyUnlocked);
 
             setFinishSnapshot(snap);
             syncBodyState('gameover');
@@ -547,7 +564,8 @@ export default function App() {
     (carId: string) => {
       const res = buyOrEquipCar(profileRef.current, carId);
       if (res.ok) {
-        applyProfile(res.profile);
+        const trophyRes = evaluatePassiveTrophies(res.profile);
+        applyProfile(trophyRes.profile);
       }
     },
     [applyProfile]
@@ -626,15 +644,24 @@ export default function App() {
     [applyProfile]
   );
 
-  // Silent fullscreen + auto-rotation to landscape (no prompts or modals)
+  // Automatic silent landscape rotation on open (no fullscreen exit toast/guide)
   useEffect(() => {
-    requestFullscreenLandscape(false);
-    const onFirstGesture = () => {
-      requestFullscreenLandscape(true);
+    lockLandscapeOrientation();
+    const onOrientationWake = () => {
+      if (document.visibilityState === 'visible') {
+        lockLandscapeOrientation();
+      }
     };
-    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
-    window.addEventListener('touchstart', onFirstGesture, { passive: true });
+    const onFirstGesture = () => {
+      lockLandscapeOrientation();
+    };
+    document.addEventListener('visibilitychange', onOrientationWake);
+    window.addEventListener('orientationchange', onOrientationWake);
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true, once: true });
+    window.addEventListener('touchstart', onFirstGesture, { passive: true, once: true });
     return () => {
+      document.removeEventListener('visibilitychange', onOrientationWake);
+      window.removeEventListener('orientationchange', onOrientationWake);
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('touchstart', onFirstGesture);
     };
@@ -836,7 +863,6 @@ export default function App() {
           else if (ev.type === 'shield_pickup') sound.playShieldPickup();
           else if (ev.type === 'shield_block') sound.playShieldBlock();
           else if (ev.type === 'flight_start') sound.playFlightStart();
-          else if (ev.type === 'animal_hit') sound.playAnimalHit();
           else if (ev.type === 'spike_drop') {
             sound.playSpikeDrop();
             if (state.mode === 'online' && onlineClientRef.current) {
@@ -998,7 +1024,7 @@ export default function App() {
           const nextCurrentLevel = canAdvanceNext ? nextLvl : prevP.currentLevel;
           const nextExp = prevP.exp + snap.expEarned;
 
-          const updatedProfile: PlayerProfile = {
+          const baseUpdatedProfile: PlayerProfile = {
             ...prevP,
             coins: prevP.coins + snap.rewardCoins,
             diamonds: prevP.diamonds + snap.rewardDiamonds,
@@ -1009,9 +1035,15 @@ export default function App() {
             levelStars: nextLevelStars,
             completedChallenges: nextChallenges,
           };
-          profileRef.current = updatedProfile;
-          setProfile(updatedProfile);
-          saveProfile(updatedProfile);
+          const trophyRes = evaluateTrophiesAfterRace(
+            baseUpdatedProfile,
+            snap,
+            state.flightUsedInRace
+          );
+          profileRef.current = trophyRes.profile;
+          setProfile(trophyRes.profile);
+          saveProfile(trophyRes.profile);
+          setNewlyUnlockedTrophies(trophyRes.newlyUnlocked);
 
           setFinishSnapshot(snap);
           syncBodyState('gameover');
@@ -1096,6 +1128,11 @@ export default function App() {
               soundRef.current?.ensureStarted();
               setSettingsOpen(true);
             }}
+            onOpenTrophies={() => {
+              soundRef.current?.ensureStarted();
+              soundRef.current?.playUiClick();
+              setTrophiesOpen(true);
+            }}
             onUpdateUsername={handleUpdateUsername}
             onBuyOrEquipCar={handleBuyOrEquipCar}
             onBuyOrEquipCharacter={handleBuyOrEquipCharacter}
@@ -1128,12 +1165,13 @@ export default function App() {
               setOnlineError(null);
               setShowOnlineHub(false);
             }}
-            onCreateOnlineRoom={(durationMinutes: RoomDurationMinutes) => {
+            onCreateOnlineRoom={(durationMinutes: RoomDurationMinutes, trackIndex: number) => {
               if (!navigatorOnline) return;
               const client = ensureOnlineConnected();
               client.send({
                 type: 'room:create',
                 durationMinutes,
+                trackIndex,
                 appearance: profileToAppearance(profileRef.current),
               });
             }}
@@ -1157,11 +1195,17 @@ export default function App() {
                 durationMinutes,
               });
             }}
+            onSetOnlineTrack={(trackIndex: number) => {
+              onlineClientRef.current?.send({
+                type: 'room:set_track',
+                trackIndex,
+              });
+            }}
             onStartOnlineRace={() => {
               if (!navigatorOnline) return;
               onlineClientRef.current?.send({ type: 'room:start' });
             }}
-            onStartMatchmaking={(durationMinutes: RoomDurationMinutes) => {
+            onStartMatchmaking={(durationMinutes: RoomDurationMinutes, trackIndex: number) => {
               if (!navigatorOnline) return;
               const client = ensureOnlineConnected();
               setOnlineError(null);
@@ -1169,6 +1213,7 @@ export default function App() {
               client.send({
                 type: 'matchmaking:join',
                 durationMinutes,
+                trackIndex,
                 appearance: profileToAppearance(profileRef.current),
               });
             }}
@@ -1232,6 +1277,7 @@ export default function App() {
             isOnlineHost={Boolean(onlineRoom && onlineClientId && onlineRoom.hostId === onlineClientId)}
             speedUnit={settings.speedUnit}
             totalStars={getTotalStars(profile.levelStars)}
+            newlyUnlockedTrophies={newlyUnlockedTrophies}
             onResume={togglePause}
             onRestart={() => startNewRace(activeMode, selectedChallengeId, activeLevel)}
             onNextLevel={(nextLvl) => startNewRace('solo', undefined, nextLvl)}
@@ -1283,6 +1329,13 @@ export default function App() {
           onChange={applySettings}
           onClose={() => setSettingsOpen(false)}
         />
+
+        {trophiesOpen && (
+          <TrophiesModal
+            profile={profile}
+            onClose={() => setTrophiesOpen(false)}
+          />
+        )}
       </div>
     </main>
   );

@@ -51,6 +51,7 @@ import type { ControlMode } from '../game/settings';
 import { formatRaceTime } from '../game/raceEngine';
 import { OnlineLobbyPanel } from './OnlineLobbyPanel';
 import { PWAInstallButton } from './PWAInstallButton';
+import { TROPHY_CATALOG } from '../game/trophies';
 import type { RoomDurationMinutes, RoomStatePayload } from '../shared/multiplayerTypes';
 
 export type HubTab = 'race' | 'garage';
@@ -71,6 +72,7 @@ interface TitleOverlayProps {
   onStartRace: (mode: GameMode, challengeId?: string, level?: number) => void;
   onToggleMute: () => void;
   onOpenSettings: () => void;
+  onOpenTrophies: () => void;
   onUpdateUsername: (name: string) => void;
   onBuyOrEquipCar: (carId: string) => void;
   onBuyOrEquipCharacter: (characterId: string) => void;
@@ -90,12 +92,13 @@ interface TitleOverlayProps {
   onChangeControlMode: (mode: ControlMode) => void;
   onOpenOnline: () => void;
   onCloseOnline: () => void;
-  onCreateOnlineRoom: (duration: RoomDurationMinutes) => void;
+  onCreateOnlineRoom: (duration: RoomDurationMinutes, trackIndex: number) => void;
   onJoinOnlineRoom: (code: string) => void;
   onLeaveOnlineRoom: () => void;
   onSetOnlineDuration: (duration: RoomDurationMinutes) => void;
+  onSetOnlineTrack: (trackIndex: number) => void;
   onStartOnlineRace: () => void;
-  onStartMatchmaking: (duration: RoomDurationMinutes) => void;
+  onStartMatchmaking: (duration: RoomDurationMinutes, trackIndex: number) => void;
   onCancelMatchmaking: () => void;
   onClearOnlineError: () => void;
 }
@@ -128,6 +131,7 @@ export function TitleOverlay({
   onStartRace,
   onToggleMute,
   onOpenSettings,
+  onOpenTrophies,
   onUpdateUsername,
   onBuyOrEquipCar,
   onBuyOrEquipCharacter,
@@ -151,6 +155,7 @@ export function TitleOverlay({
   onJoinOnlineRoom,
   onLeaveOnlineRoom,
   onSetOnlineDuration,
+  onSetOnlineTrack,
   onStartOnlineRace,
   onStartMatchmaking,
   onCancelMatchmaking,
@@ -207,7 +212,7 @@ export function TitleOverlay({
 
   return (
     <div className="absolute inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-3 safe-bottom-dock pointer-events-none">
-      {/* Atmospheric Choice Hub Framing over live 3D showcase (zero baked text overlap) */}
+      {/* Atmospheric Choice Hub Framing with subtle kinetic speed streaks */}
       {isChoiceHub && (
         <div
           data-testid="choice-hub-backdrop"
@@ -216,6 +221,19 @@ export function TitleOverlay({
         >
           <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#060b16] via-[#060b16]/82 to-transparent" />
           <div className="absolute inset-x-0 bottom-0 h-[44%] bg-gradient-to-t from-[#050914] via-[#070d1d]/90 via-[76%] to-transparent" />
+          {/* Ambient motion speed lines */}
+          <div
+            className="animate-speed-streak absolute bottom-[26%] left-0 h-[1.5px] w-36 bg-gradient-to-r from-transparent via-cyan-400/55 to-transparent"
+            style={{ animationDuration: '3.2s', animationDelay: '0s' }}
+          />
+          <div
+            className="animate-speed-streak absolute bottom-[19%] left-0 h-[1px] w-48 bg-gradient-to-r from-transparent via-amber-300/45 to-transparent"
+            style={{ animationDuration: '4.1s', animationDelay: '1.1s' }}
+          />
+          <div
+            className="animate-speed-streak absolute bottom-[12%] left-0 h-[1.5px] w-28 bg-gradient-to-r from-transparent via-emerald-400/40 to-transparent"
+            style={{ animationDuration: '2.8s', animationDelay: '2.0s' }}
+          />
         </div>
       )}
 
@@ -298,8 +316,40 @@ export function TitleOverlay({
             </div>
           </div>
 
-          {/* Utility Buttons (Audio + Prominent Top Paramètres) */}
+          {/* Utility Buttons (Trophées + Boutique + Audio + Prominent Top Paramètres) */}
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="top-trophies-btn"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenTrophies();
+              }}
+              aria-label="Ouvrir les trophées et succès"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-yellow-400/55 bg-yellow-500/15 hover:bg-yellow-500/25 active:scale-95 text-yellow-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span className="hidden sm:inline text-[9px] font-black uppercase tracking-tight">Trophées</span>
+              <span className="text-[9px] font-black tabular-nums text-amber-300">
+                {profile.unlockedTrophyIds.length}/{TROPHY_CATALOG.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="top-shop-btn"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setGarageTab('buy');
+                onChangeHubTab('garage');
+              }}
+              aria-label="Ouvrir la boutique"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+              <span className="text-[9px] font-black uppercase tracking-tight">Boutique</span>
+            </button>
             <PWAInstallButton />
             <button
               type="button"
@@ -322,7 +372,7 @@ export function TitleOverlay({
                 onOpenSettings();
               }}
               aria-label="Paramètres"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-cyan-400/55 bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 text-cyan-200 transition-all cursor-pointer"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-cyan-400/55 bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 text-cyan-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Settings className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[9px] font-black uppercase tracking-tight">Param.</span>
@@ -333,7 +383,7 @@ export function TitleOverlay({
         {/* Compact 16:9 Title Emblem */}
         {activeHubTab === 'race' && !showOnline && (
           <div className="flex items-center justify-between gap-2 animate-panel-rise">
-            <div className="px-4 py-1.5 rounded-xl bg-[#070d1c]/90 border border-cyan-400/45 shadow-[0_8px_22px_rgba(0,0,0,0.85)] flex items-center gap-3">
+            <div className="emblem-sheen px-4 py-1.5 rounded-xl bg-[#070d1c]/90 border border-cyan-400/45 shadow-[0_8px_22px_rgba(0,0,0,0.85)] flex items-center gap-3">
               <div>
                 <span className="block text-[8px] font-black uppercase tracking-[0.18em] text-amber-300 leading-none">
                   T{currentTerrain.index + 1} · {currentTerrain.country.toUpperCase()} · NIV. {profile.currentLevel}
@@ -453,6 +503,7 @@ export function TitleOverlay({
               onJoinRoom={onJoinOnlineRoom}
               onLeaveRoom={onLeaveOnlineRoom}
               onSetDuration={onSetOnlineDuration}
+              onSetTrack={onSetOnlineTrack}
               onStartOnlineRace={onStartOnlineRace}
               onStartMatchmaking={onStartMatchmaking}
               onCancelMatchmaking={onCancelMatchmaking}
@@ -556,24 +607,24 @@ export function TitleOverlay({
                   </button>
                 </div>
 
-                {/* 3-Column Mode Cards for compact 16:9 */}
+                {/* 3-Column Mode Cards with kinetic motion design */}
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => onStartRace('solo')}
-                    className="p-2 rounded-xl bg-[#0d172c]/96 hover:bg-[#142342] border border-cyan-400/45 text-left flex flex-col justify-between gap-1 shadow-lg transition-all active:scale-[0.98] cursor-pointer"
+                    className="group mode-card-motion mode-card-motion-delay-1 p-2 rounded-xl bg-gradient-to-br from-[#0e1c38]/96 via-[#0d172c]/96 to-[#082438]/95 hover:from-[#152a52] hover:to-[#0d344e] border border-cyan-400/50 hover:border-cyan-300 text-left flex flex-col justify-between gap-1.5 shadow-lg cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[8px] font-black uppercase text-cyan-300">
+                      <span className="text-[9px] font-black uppercase tracking-[0.14em] text-cyan-300">
                         Solo
                       </span>
-                      <Route className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                      <Route className="w-3.5 h-3.5 text-cyan-300 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:scale-110" />
                     </div>
                     <div>
-                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
+                      <div className="text-[12px] font-black italic uppercase text-white leading-tight truncate">
                         Campagne
                       </div>
-                      <div className="text-[9px] font-bold text-slate-300 truncate">
+                      <div className="text-[9px] font-semibold text-slate-300 truncate tabular-nums">
                         Niv. {profile.currentLevel} · 8 Pilotes
                       </div>
                     </div>
@@ -586,32 +637,32 @@ export function TitleOverlay({
                       setShowChallenges(false);
                       onOpenOnline();
                     }}
-                    className={`p-2 rounded-xl bg-[#0d172c]/96 hover:bg-[#112540] border text-left flex flex-col justify-between gap-1 shadow-lg transition-all active:scale-[0.98] cursor-pointer ${
-                      navigatorOnline ? 'border-emerald-400/55' : 'border-rose-400/45'
+                    className={`group mode-card-motion mode-card-motion-delay-2 p-2 rounded-xl bg-gradient-to-br from-[#0d172c]/96 to-[#0a2626]/95 border text-left flex flex-col justify-between gap-1.5 shadow-lg cursor-pointer ${
+                      navigatorOnline
+                        ? 'border-emerald-400/55 hover:border-emerald-300 hover:to-[#0e3633]'
+                        : 'border-rose-400/45 hover:border-rose-300'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-[9px] font-black uppercase tracking-[0.14em] ${
+                          navigatorOnline ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {navigatorOnline ? 'En direct · ∞' : 'Hors ligne'}
+                      </span>
                       {navigatorOnline ? (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/45 text-[8px] font-black uppercase text-emerald-300">
-                          ∞ Live
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/45 text-[8px] font-black uppercase text-rose-300">
-                          Off
-                        </span>
-                      )}
-                      {navigatorOnline ? (
-                        <Users className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                        <Users className="w-3.5 h-3.5 text-emerald-300 shrink-0 transition-transform duration-200 group-hover:scale-110" />
                       ) : (
                         <WifiOff className="w-3.5 h-3.5 text-rose-300 shrink-0" />
                       )}
                     </div>
                     <div>
-                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
+                      <div className="text-[12px] font-black italic uppercase text-white leading-tight truncate">
                         En Ligne
                       </div>
-                      <div className="text-[9px] font-bold text-slate-300 truncate">
-                        {navigatorOnline ? 'Illimité (∞) · 1–5m' : 'Internet requis'}
+                      <div className="text-[9px] font-semibold text-slate-300 truncate tabular-nums">
+                        {navigatorOnline ? 'Salon ∞ · 1–5 min' : 'Internet requis'}
                       </div>
                     </div>
                   </button>
@@ -619,28 +670,28 @@ export function TitleOverlay({
                   <button
                     type="button"
                     onClick={() => setShowChallenges(true)}
-                    className="p-2 rounded-xl bg-[#0d172c]/96 hover:bg-[#19223a] border border-amber-400/40 text-left flex flex-col justify-between gap-1 shadow-lg transition-all active:scale-[0.98] cursor-pointer"
+                    className="group mode-card-motion mode-card-motion-delay-3 p-2 rounded-xl bg-gradient-to-br from-[#0d172c]/96 via-[#141c30]/96 to-[#291e12]/95 hover:to-[#382714] border border-amber-400/45 hover:border-amber-300 text-left flex flex-col justify-between gap-1.5 shadow-lg cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-[8px] font-black uppercase text-amber-300">
+                      <span className="text-[9px] font-black uppercase tracking-[0.14em] text-amber-300">
                         Chrono
                       </span>
-                      <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" />
                     </div>
                     <div>
-                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
+                      <div className="text-[12px] font-black italic uppercase text-white leading-tight truncate">
                         Défi Chrono
                       </div>
-                      <div className="text-[9px] font-bold text-slate-300 truncate">
-                        Time Attack
+                      <div className="text-[9px] font-semibold text-slate-300 truncate">
+                        Contre-la-montre
                       </div>
                     </div>
                   </button>
                 </div>
               </div>
 
-              {/* Bottom 4-Action Navigation Dock: Garage | Course (Centered) | Pilotage | Boutique */}
-              <div className="grid grid-cols-[1fr_1.65fr_1fr_1fr] items-stretch gap-1.5 px-2 py-1 rounded-xl bg-[#070d1c]/98 border border-white/15 shadow-2xl">
+              {/* Bottom 3-Action Navigation Dock: Garage | Course (Centered) | Pilotage */}
+              <div className="grid grid-cols-[1fr_1.9fr_1fr] items-stretch gap-1.5 px-2 py-1 rounded-xl bg-[#070d1c]/98 border border-white/15 shadow-2xl">
                 <button
                   type="button"
                   data-testid="bottom-garage-btn"
@@ -648,7 +699,7 @@ export function TitleOverlay({
                     setGarageTab('paint');
                     onChangeHubTab('garage');
                   }}
-                  className="flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white cursor-pointer transition-colors"
+                  className="flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white cursor-pointer transition-all active:scale-95"
                 >
                   <Wrench className="w-4 h-4 text-cyan-300" />
                   <span className="text-[9px] font-bold uppercase tracking-tight">Garage</span>
@@ -659,13 +710,13 @@ export function TitleOverlay({
                   data-testid="bottom-course-btn"
                   data-start="true"
                   onClick={() => onStartRace('solo')}
-                  className="btn-course-solid relative z-10 flex items-center justify-center gap-2 py-2 px-3 rounded-xl font-black italic active:scale-[0.97] transition-transform cursor-pointer opacity-100 visible"
+                  className="btn-course-solid btn-course-motion relative z-10 flex items-center justify-center gap-2 py-2 px-4 rounded-xl font-black italic active:scale-[0.97] transition-transform cursor-pointer opacity-100 visible"
                 >
                   <Play className="w-4 h-4 fill-[#020617] text-[#020617] shrink-0" />
                   <div className="flex flex-col items-start leading-none">
                     <span className="text-[12px] uppercase tracking-wider text-[#020617]">Course</span>
-                    <span className="text-[8px] not-italic font-extrabold uppercase tracking-wider text-[#0f172a] mt-0.5">
-                      Niv. {profile.currentLevel}
+                    <span className="text-[8px] not-italic font-extrabold uppercase tracking-wider text-[#0f172a] mt-0.5 tabular-nums">
+                      Niveau {profile.currentLevel}
                     </span>
                   </div>
                 </button>
@@ -674,23 +725,10 @@ export function TitleOverlay({
                   type="button"
                   data-testid="bottom-pilotage-btn"
                   onClick={() => setShowPilotageModal(true)}
-                  className="flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg hover:bg-white/5 text-amber-200 hover:text-white cursor-pointer transition-colors"
+                  className="flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg hover:bg-white/5 text-amber-200 hover:text-white cursor-pointer transition-all active:scale-95"
                 >
                   <Gamepad2 className="w-4 h-4 text-amber-300" />
                   <span className="text-[9px] font-bold uppercase tracking-tight">Pilotage</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="bottom-shop-btn"
-                  onClick={() => {
-                    setGarageTab('buy');
-                    onChangeHubTab('garage');
-                  }}
-                  className="flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg hover:bg-white/5 text-slate-200 hover:text-white cursor-pointer transition-colors"
-                >
-                  <ShoppingCart className="w-4 h-4 text-cyan-300" />
-                  <span className="text-[9px] font-bold uppercase tracking-tight">Boutique</span>
                 </button>
               </div>
             </div>

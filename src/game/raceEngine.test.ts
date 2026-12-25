@@ -640,7 +640,7 @@ test('6 animated drivers include Andingla plus exact EXP/prices, boost EXP, and 
   assert.deepEqual(onlineStatsMaxed, onlineStatsStock, 'online mode equalizes all cars');
 });
 
-test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous animals, and ~10% multi-use volant', async () => {
+test('track includes dirt dunes, 4 road zones, 4 obstacle variants, zero animals, and ~10% multi-use volant', async () => {
   const { getRoadZoneAt } = await import('./trackMath');
 
   assert.equal(getRoadZoneAt(200), 'asphalt');
@@ -654,8 +654,11 @@ test('track includes dirt dunes, 4 road zones, 4 obstacle variants, dangerous an
   const volantCount = state.trackItems.filter((it) => it.kind === 'volant').length;
   assert.ok(volantCount >= 1 && volantCount <= 22, 'volant flight pickup spawns at ~10% rate');
 
-  const animalItems = state.trackItems.filter((it) => it.kind === 'animal');
-  assert.ok(animalItems.length >= 3, 'track spawns dangerous crossing animals');
+  assert.equal(
+    state.trackItems.some((it) => (it.kind as string) === 'animal'),
+    false,
+    'dangerous road animals are completely removed'
+  );
 
   const variants = new Set(
     state.trackItems
@@ -740,7 +743,7 @@ test('both online and solo modes auto-accelerate smoothly without an Accelerate 
   assert.ok(soloState.racers[0].s > soloStartS + 15, 'solo mode continues auto-accelerating');
 });
 
-test('rear spike (pointe) punctures rival tires and dangerous animals disturb player', () => {
+test('rear spike (pointe) punctures rival tires', () => {
   const state = createInitialRaceState(null, { mode: 'solo', countdownSec: 0, seed: 12 });
   state.phase = 'playing';
   state.trackItems = [];
@@ -776,35 +779,64 @@ test('rear spike (pointe) punctures rival tires and dangerous animals disturb pl
   });
   assert.ok(rival.punctureTimer > 0, 'rival running over spike gets punctured tire');
   assert.equal(activeSpike.active, false, 'spike is consumed on tire puncture');
+});
 
-  // Place a dangerous animal directly in front of player
-  player.shieldTimer = 0;
-  player.flightTimer = 0;
-  player.obstacleHitCooldown = 0;
-  state.hitstopTimer = 0;
-  player.speedMps = 65;
-  state.trackItems = [
-    {
-      id: 500,
-      kind: 'animal',
-      animalVariant: 'lion',
-      s: player.s + 1.5,
-      laneX: player.laneX,
-      baseLaneX: player.laneX,
-      animalPhase: 0,
-      animalDir: 0,
-      collected: false,
-    },
-  ];
-  const beforeAnimalSpeed = player.speedMps;
-  stepRaceSimulation(state, 0.03, {
-    steerAxis: 0,
-    sliderTargetNormalized: null,
-    boostHeld: false,
-    brakeHeld: false,
+test('12 distinct scenic routes support online track selection and trophies unlock cleanly', async () => {
+  const { getAllBaseTerrains, getTerrainByIndex, ROUTE_COUNT, sanitizeProfile } = await import('./profile');
+  const { evaluateTrophiesAfterRace, evaluatePassiveTrophies } = await import('./trophies');
+
+  assert.equal(ROUTE_COUNT, 12);
+  const terrains = getAllBaseTerrains();
+  assert.equal(terrains.length, 12);
+  assert.equal(new Set(terrains.map((t) => t.id)).size, 12);
+  assert.equal(getTerrainByIndex(9).id, 'bresil-rio');
+
+  const onlineState = createInitialRaceState(null, {
+    mode: 'online',
+    terrainIndex: 7,
+    seed: 123,
   });
-  assert.ok(player.speedMps < beforeAnimalSpeed, 'dangerous animal hit slows and disturbs car');
-  assert.ok(player.stunTimer > 0, 'dangerous animal hit stuns player briefly');
+  assert.equal(onlineState.onlineTerrainIndex, 7);
+
+  const profile = sanitizeProfile({ coins: 100 });
+  const afterRace = evaluateTrophiesAfterRace(
+    profile,
+    {
+      mode: 'solo',
+      level: 1,
+      terrainIndex: 0,
+      terrainCountry: 'Afrique',
+      tierLabel: 'Facile',
+      levelPassed: true,
+      starsEarned: 3,
+      challengeId: null,
+      challengePassed: false,
+      position: 1,
+      totalRacers: 6,
+      finishTimeMs: 42000,
+      topSpeedKmh: 295,
+      overtakes: 5,
+      coinsCollected: 40,
+      rewardCoins: 300,
+      rewardDiamonds: 2,
+      expEarned: 120,
+      bombsHit: 0,
+      isNewBest: true,
+      bestTimeMs: 42000,
+    },
+    false
+  );
+  const unlockedIds = new Set(afterRace.profile.unlockedTrophyIds);
+  assert.ok(unlockedIds.has('first_race'));
+  assert.ok(unlockedIds.has('first_win'));
+  assert.ok(unlockedIds.has('speed_280'));
+  assert.ok(afterRace.profile.coins > profile.coins);
+
+  const afterCar = evaluatePassiveTrophies({
+    ...afterRace.profile,
+    ownedCarIds: ['gt-horizon', 'phantom-rs'],
+  });
+  assert.ok(afterCar.profile.unlockedTrophyIds.includes('car_collector'));
 });
 
 test('settings sanitization preserves valid controlMode and falls back to buttons', () => {

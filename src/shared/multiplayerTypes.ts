@@ -43,6 +43,7 @@ export interface RoomStatePayload {
   hostId: string;
   phase: RoomPhase;
   durationMinutes: RoomDurationMinutes;
+  trackIndex: number;
   maxPlayers: number;
   minPlayersToStart: number;
   seed: number;
@@ -70,6 +71,7 @@ export type ClientToServerMessage =
   | {
       type: 'room:create';
       durationMinutes?: number;
+      trackIndex?: number;
       appearance: OnlinePlayerAppearance;
     }
   | {
@@ -83,6 +85,10 @@ export type ClientToServerMessage =
   | {
       type: 'room:set_duration';
       durationMinutes: number;
+    }
+  | {
+      type: 'room:set_track';
+      trackIndex: number;
     }
   | {
       type: 'room:update_appearance';
@@ -133,6 +139,7 @@ export type ClientToServerMessage =
   | {
       type: 'matchmaking:join';
       durationMinutes?: number;
+      trackIndex?: number;
       appearance: OnlinePlayerAppearance;
     }
   | {

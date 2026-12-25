@@ -13,6 +13,7 @@ import {
 import { formatRaceTime, type RaceSnapshot } from '../game/raceEngine';
 import { convertSpeed, type SpeedUnit } from '../game/settings';
 import { getTerrainForLevel, isTerrainUnlocked } from '../game/profile';
+import type { TrophySpec } from '../game/trophies';
 
 interface StatusModalProps {
   mode: 'paused' | 'gameover';
@@ -21,6 +22,7 @@ interface StatusModalProps {
   isOnlineHost?: boolean;
   speedUnit: SpeedUnit;
   totalStars: number;
+  newlyUnlockedTrophies?: TrophySpec[];
   onResume: () => void;
   onRestart: () => void;
   onNextLevel: (nextLevel: number) => void;
@@ -36,6 +38,7 @@ export function StatusModal({
   isOnlineHost = false,
   speedUnit,
   totalStars,
+  newlyUnlockedTrophies = [],
   onResume,
   onRestart,
   onNextLevel,
@@ -268,6 +271,40 @@ export function StatusModal({
                     +{snapshot.expEarned} EXP
                   </span>
                 </div>
+
+                {newlyUnlockedTrophies.length > 0 && (
+                  <div
+                    data-testid="unlocked-trophies-banner"
+                    className="mt-1 w-full max-w-[300px] rounded-xl border border-amber-300/65 bg-amber-500/15 px-3 py-1.5 text-left flex flex-col gap-1"
+                  >
+                    <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      <Trophy className="w-3.5 h-3.5 shrink-0 fill-amber-300/35" />
+                      <span>
+                        {newlyUnlockedTrophies.length === 1
+                          ? 'Trophée débloqué !'
+                          : `${newlyUnlockedTrophies.length} trophées débloqués !`}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      {newlyUnlockedTrophies.slice(0, 3).map((t) => (
+                        <div
+                          key={t.id}
+                          className="flex items-center justify-between gap-2 text-[10px] font-bold text-amber-100"
+                        >
+                          <span className="truncate">{t.title}</span>
+                          <span className="shrink-0 tabular-nums text-amber-300">
+                            +{t.rewardCoins} P{t.rewardDiamonds > 0 ? ` · +${t.rewardDiamonds} D` : ''}
+                          </span>
+                        </div>
+                      ))}
+                      {newlyUnlockedTrophies.length > 3 && (
+                        <span className="text-[9px] font-bold text-amber-200/80">
+                          +{newlyUnlockedTrophies.length - 3} autre(s) trophée(s)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* RIGHT COLUMN: Stats + Standings Table (fits completely with zero scroll) */}

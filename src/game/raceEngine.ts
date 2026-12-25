@@ -17,6 +17,7 @@ import {
   getLevelDifficultyConfig,
   getOnlineRankingRewardPack,
   getStarsForPosition,
+  getTerrainByIndex,
   getTerrainForLevel,
   type GameMode,
   type PlayerProfile,
@@ -29,11 +30,9 @@ import type {
 export type GamePhase = 'loading' | 'title' | 'playing' | 'paused' | 'gameover';
 
 export type ObstacleVariant = 'barrier' | 'rock' | 'barrel' | 'tires';
-export type AnimalVariant = 'lion' | 'camel' | 'warthog';
 
 export type TrackItemKind =
   | 'obstacle'
-  | 'animal'
   | 'coin'
   | 'nitro_pad'
   | 'speed_pad'
@@ -45,12 +44,8 @@ export interface TrackItem {
   id: number;
   kind: TrackItemKind;
   obstacleVariant?: ObstacleVariant;
-  animalVariant?: AnimalVariant;
-  animalPhase?: number;
-  animalDir?: number;
   s: number;
   laneX: number;
-  baseLaneX?: number;
   collected: boolean;
 }
 
@@ -129,7 +124,6 @@ export interface RaceEvent {
     | 'spike_drop'
     | 'spike_hit'
     | 'spike_hit_remote'
-    | 'animal_hit'
     | 'flight_start'
     | 'explosion'
     | 'respawn'
@@ -185,6 +179,7 @@ export interface RaceWorldState {
   phase: GamePhase;
   mode: GameMode;
   level: number;
+  onlineTerrainIndex?: number;
   tierLabel: string;
   challengeId: string | null;
   elapsedMs: number;
@@ -291,16 +286,6 @@ function pickObstacleVariant(zone: RoadZoneType, roll: number): ObstacleVariant 
   return roll < 0.5 ? 'barrier' : roll < 0.82 ? 'tires' : 'barrel';
 }
 
-function pickAnimalVariant(zone: RoadZoneType, roll: number): AnimalVariant {
-  if (zone === 'dirt_dune') {
-    return roll < 0.55 ? 'camel' : roll < 0.85 ? 'lion' : 'warthog';
-  }
-  if (zone === 'laterite') {
-    return roll < 0.45 ? 'lion' : roll < 0.8 ? 'warthog' : 'camel';
-  }
-  return roll < 0.4 ? 'warthog' : roll < 0.72 ? 'lion' : 'camel';
-}
-
 function generateTrackItems(seed: number, mode: GameMode, level: number): TrackItem[] {
   const rand = mulberry32(seed + level * 1013);
   const diff = getLevelDifficultyConfig(level);
@@ -320,46 +305,18 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
     // 10% volant (flying wings pickup) rate across track segments
     if (mode !== 'timetrial' && roll < 0.10) {
       items.push({ id: nextId++, kind: 'volant', s, laneX, collected: false });
-      // Also spawn occasional road hazard on an alternate lane for lively rhythm
-      if (rand() < 0.35) {
-        const altLane = lanes[(laneIdx + 2) % lanes.length];
-        items.push({
-          id: nextId++,
-          kind: 'animal',
-          animalVariant: pickAnimalVariant(zone, rand()),
-          animalPhase: rand() * Math.PI * 2,
-          animalDir: rand() < 0.5 ? 1 : -1,
-          s: s + 16,
-          laneX: altLane,
-          baseLaneX: altLane,
-          collected: false,
-        });
-      }
       continue;
     }
 
     const remRoll = mode !== 'timetrial' ? (roll - 0.10) / 0.90 : roll;
 
-    if (remRoll < Math.min(0.32, diff.obstacleRatio * 0.82)) {
+    if (remRoll < Math.min(0.36, diff.obstacleRatio * 0.92)) {
       // Fixed intact obstacle (varied by road zone) + clean alternate lane pickup
       const obstacleVariant = pickObstacleVariant(zone, rand());
       items.push({ id: nextId++, kind: 'obstacle', obstacleVariant, s, laneX, collected: false });
       const altLane = lanes[(laneIdx + 1 + Math.floor(rand() * 2)) % lanes.length];
       items.push({ id: nextId++, kind: 'coin', s: s + 7, laneX: altLane, collected: false });
-    } else if (remRoll < Math.min(0.49, diff.obstacleRatio * 0.82 + 0.17)) {
-      // Dangerous crossing animal ("Lion", "Chameau", "Phacochère")
-      items.push({
-        id: nextId++,
-        kind: 'animal',
-        animalVariant: pickAnimalVariant(zone, rand()),
-        animalPhase: rand() * Math.PI * 2,
-        animalDir: rand() < 0.5 ? 1 : -1,
-        s,
-        laneX,
-        baseLaneX: laneX,
-        collected: false,
-      });
-    } else if (remRoll < 0.64) {
+    } else if (remRoll < 0.56) {
       // Shield pickup ("Bouclier")
       items.push({ id: nextId++, kind: 'shield_pickup', s, laneX, collected: false });
     } else if (remRoll < 0.82) {
@@ -394,6 +351,7 @@ export interface CreateRaceOptions {
   onlinePlayers?: OnlinePlayerSummary[];
   localOnlinePlayerId?: string;
   onlineDurationMs?: number;
+  terrainIndex?: number;
 }
 
 export function createInitialRaceState(
@@ -580,6 +538,7 @@ export function createInitialRaceState(
     phase: 'title',
     mode,
     level,
+    onlineTerrainIndex: mode === 'online' ? Math.max(0, Math.floor(options.terrainIndex ?? 0)) : undefined,
     tierLabel: mode === 'online' ? 'Amis En Ligne' : diff.tierLabel,
     challengeId,
     elapsedMs: 0,
@@ -951,22 +910,10 @@ export function stepRaceSimulation(
       }
     }
 
-    // Track items interaction: FIXED obstacles, crossing animals, coins, nitro, speeds, shields, 30% volant
-    const elapsedSec = state.elapsedMs * 0.001;
+    // Track items interaction: FIXED obstacles, coins, nitro, speed pads, shields, 10% volant
     for (let i = 0; i < state.trackItems.length; i++) {
       const item = state.trackItems[i];
-      if (item.kind !== 'obstacle' && item.kind !== 'animal' && item.collected) continue;
-
-      if (item.kind === 'animal') {
-        const base = item.baseLaneX ?? item.laneX;
-        const dir = item.animalDir ?? 1;
-        const phase = item.animalPhase ?? 0;
-        const span = 2.6;
-        item.laneX = Math.max(
-          -MAX_LANE_X + 0.3,
-          Math.min(MAX_LANE_X - 0.3, base + Math.sin(elapsedSec * 1.35 + phase) * span * dir)
-        );
-      }
+      if (item.kind !== 'obstacle' && item.collected) continue;
 
       const ds = Math.abs(player.s - item.s);
       const dl = Math.abs(player.laneX - item.laneX);
@@ -1014,43 +961,8 @@ export function stepRaceSimulation(
             });
           }
         }
-      } else if (item.kind === 'animal') {
-        if (player.altitudeY > 1.2 || player.flightTimer > 0 || player.respawnProtectionTimer > 0) {
-          continue;
-        }
-        if (ds < 2.4 && dl < 1.65 && player.obstacleHitCooldown <= 0) {
-          player.obstacleHitCooldown = 0.65;
-          const swerveDir = player.laneX >= item.laneX ? 1 : -1;
-          player.lateralVel = swerveDir * 9.5;
-          player.laneX = Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, player.laneX + swerveDir * 1.45));
-          if (player.shieldTimer > 0) {
-            player.shieldTimer = 0;
-            player.hitFlashTimer = 0.14;
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.3);
-            state.events.push({
-              type: 'shield_block',
-              x: 0,
-              s: item.s,
-              laneX: item.laneX,
-              intensity: 0.9,
-            });
-          } else {
-            player.speedMps = Math.max(16, player.speedMps * 0.52);
-            player.stunTimer = 1.25;
-            player.hitFlashTimer = 0.24;
-            state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.85);
-            state.hitstopTimer = 0.055;
-            state.events.push({
-              type: 'animal_hit',
-              x: swerveDir,
-              s: item.s,
-              laneX: item.laneX,
-              intensity: 1,
-            });
-          }
-        }
       } else if (item.kind === 'volant') {
-        // 30% volant rate: can be collected repeatedly throughout the race!
+        // 10% volant rate: can be collected repeatedly throughout the race!
         if (ds < 2.8 && dl < 1.8) {
           item.collected = true;
           state.flightUsedInRace = true;
@@ -1661,11 +1573,12 @@ export function finalizeOnlineRaceState(
   const rewardPackName = myEntry?.rewardPackName ?? pack.packName;
   const expEarned = computeRaceExpEarned(position, 'online', state.playerProfileSnapshot);
 
+  const terrain = getTerrainByIndex(state.onlineTerrainIndex ?? 0);
   const snap: RaceSnapshot = {
     mode: 'online',
     level: 1,
-    terrainIndex: 0,
-    terrainCountry: 'Multijoueur Amis',
+    terrainIndex: terrain.index,
+    terrainCountry: terrain.country,
     tierLabel: 'En Ligne',
     levelPassed,
     starsEarned,

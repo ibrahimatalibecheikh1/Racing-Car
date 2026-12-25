@@ -12,6 +12,7 @@ import {
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_RIM_STYLES = new Set(['chrome', 'matte', 'gold', 'cyan']);
+export const ONLINE_TRACK_COUNT = 12;
 
 export interface InternalPlayerRecord {
   id: string;
@@ -38,6 +39,7 @@ export interface InternalRoom {
   hostId: string;
   phase: RoomPhase;
   durationMinutes: RoomDurationMinutes;
+  trackIndex: number;
   seed: number;
   countdownMs: number;
   raceStartAtMs: number;
@@ -57,6 +59,14 @@ export function sanitizeDurationMinutes(raw: unknown): RoomDurationMinutes {
     return raw as RoomDurationMinutes;
   }
   return 2;
+}
+
+export function sanitizeTrackIndex(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const idx = Math.floor(raw);
+    return Math.max(0, Math.min(ONLINE_TRACK_COUNT - 1, idx));
+  }
+  return 0;
 }
 
 export function sanitizeAppearance(raw: Partial<OnlinePlayerAppearance> | null | undefined): OnlinePlayerAppearance {
@@ -152,6 +162,7 @@ export class RoomManager {
       hostId: room.hostId,
       phase: room.phase,
       durationMinutes: room.durationMinutes,
+      trackIndex: room.trackIndex,
       maxPlayers: MAX_ROOM_PLAYERS,
       minPlayersToStart: MIN_START_PLAYERS,
       seed: room.seed,
@@ -175,12 +186,14 @@ export class RoomManager {
     clientId: string,
     appearanceRaw: Partial<OnlinePlayerAppearance> | undefined,
     durationRaw: unknown,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    trackIndexRaw: unknown = 0
   ): { ok: true; room: InternalRoom } {
     this.leaveRoom(clientId, nowMs);
 
     const code = this.generateUniqueCode();
     const durationMinutes = sanitizeDurationMinutes(durationRaw);
+    const trackIndex = sanitizeTrackIndex(trackIndexRaw);
     const appearance = sanitizeAppearance(appearanceRaw);
     const grid = this.getStartGridPos(0);
 
@@ -189,6 +202,7 @@ export class RoomManager {
       hostId: clientId,
       phase: 'lobby',
       durationMinutes,
+      trackIndex,
       seed: (Math.floor(Math.random() * 0x7fffffff) ^ nowMs) >>> 0,
       countdownMs: 3000,
       raceStartAtMs: 0,
@@ -322,6 +336,22 @@ export class RoomManager {
     }
 
     room.durationMinutes = durationRaw as RoomDurationMinutes;
+    return { ok: true, room };
+  }
+
+  public setRoomTrack(
+    clientId: string,
+    trackIndexRaw: unknown
+  ): { ok: true; room: InternalRoom } | { ok: false; error: string } {
+    const room = this.getRoomForClient(clientId);
+    if (!room) return { ok: false, error: 'Vous n’êtes dans aucune salle.' };
+    if (room.hostId !== clientId) {
+      return { ok: false, error: 'Seul le créateur de la salle peut choisir la route.' };
+    }
+    if (room.phase !== 'lobby') {
+      return { ok: false, error: 'Impossible de changer la route pendant la course.' };
+    }
+    room.trackIndex = sanitizeTrackIndex(trackIndexRaw);
     return { ok: true, room };
   }
 
@@ -463,7 +493,8 @@ export class RoomManager {
     clientId: string,
     appearanceRaw: Partial<OnlinePlayerAppearance> | undefined,
     durationRaw: unknown,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    trackIndexRaw: unknown = 0
   ): { room: InternalRoom; autoStarted: boolean } {
     const existingRoom = this.getRoomForClient(clientId);
     if (existingRoom && existingRoom.isMatchmaking && existingRoom.phase === 'lobby') {
@@ -489,7 +520,7 @@ export class RoomManager {
       return { room: openMatchRoom, autoStarted };
     }
 
-    const created = this.createRoom(clientId, appearanceRaw, durationRaw ?? 1, nowMs);
+    const created = this.createRoom(clientId, appearanceRaw, durationRaw ?? 1, nowMs, trackIndexRaw);
     created.room.isMatchmaking = true;
     return { room: created.room, autoStarted: false };
   }

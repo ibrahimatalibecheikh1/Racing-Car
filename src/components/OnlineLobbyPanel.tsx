@@ -16,13 +16,14 @@ import {
   Trophy,
   Loader2,
   X,
+  MapPin,
 } from 'lucide-react';
 import {
   ALLOWED_ROOM_DURATIONS,
   type RoomDurationMinutes,
   type RoomStatePayload,
 } from '../shared/multiplayerTypes';
-import { FLAG_OPTIONS } from '../game/profile';
+import { FLAG_OPTIONS, getAllBaseTerrains } from '../game/profile';
 
 interface OnlineLobbyPanelProps {
   navigatorOnline: boolean;
@@ -33,12 +34,13 @@ interface OnlineLobbyPanelProps {
   isSearchingMatch: boolean;
   matchmakingWaitingCount: number;
   onClose: () => void;
-  onCreateRoom: (durationMinutes: RoomDurationMinutes) => void;
+  onCreateRoom: (durationMinutes: RoomDurationMinutes, trackIndex: number) => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
   onSetDuration: (durationMinutes: RoomDurationMinutes) => void;
+  onSetTrack: (trackIndex: number) => void;
   onStartOnlineRace: () => void;
-  onStartMatchmaking: (durationMinutes: RoomDurationMinutes) => void;
+  onStartMatchmaking: (durationMinutes: RoomDurationMinutes, trackIndex: number) => void;
   onCancelMatchmaking: () => void;
   onClearError: () => void;
 }
@@ -63,14 +65,18 @@ export function OnlineLobbyPanel({
   onJoinRoom,
   onLeaveRoom,
   onSetDuration,
+  onSetTrack,
   onStartOnlineRace,
   onStartMatchmaking,
   onCancelMatchmaking,
   onClearError,
 }: OnlineLobbyPanelProps) {
   const [selectedDuration, setSelectedDuration] = useState<RoomDurationMinutes>(1);
+  const [selectedTrackIndex, setSelectedTrackIndex] = useState<number>(0);
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
+
+  const routes = getAllBaseTerrains();
 
   const isHost = Boolean(room && clientId && room.hostId === clientId);
   const canStart = Boolean(
@@ -275,7 +281,7 @@ export function OnlineLobbyPanel({
                 onClick={() => {
                   if (!navigatorOnline) return;
                   onClearError();
-                  onCreateRoom(selectedDuration);
+                  onCreateRoom(selectedDuration, selectedTrackIndex);
                 }}
                 className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl btn-online-cta-solid font-black italic uppercase tracking-wider text-[10px] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -301,7 +307,7 @@ export function OnlineLobbyPanel({
                   onClick={() => {
                     if (!navigatorOnline) return;
                     onClearError();
-                    onStartMatchmaking(selectedDuration);
+                    onStartMatchmaking(selectedDuration, selectedTrackIndex);
                   }}
                   className="flex items-center justify-center gap-1 py-2 px-2 rounded-xl bg-amber-400 hover:bg-amber-300 border border-amber-200 text-slate-950 font-black italic uppercase text-[10px] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -313,39 +319,78 @@ export function OnlineLobbyPanel({
           </div>
 
           {/* Right: Join Room by Code */}
-          <div className="flex flex-col gap-1.5 justify-between">
-            <form
-              onSubmit={handleJoinSubmit}
-              className="p-2 rounded-xl bg-[#0e1930] border border-white/15 flex flex-col gap-1.5 flex-1 justify-center"
-            >
-              <div className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Rejoindre avec le code d’une salle</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  data-testid="room-code-input"
-                  aria-label="Saisir le code de salle"
-                  maxLength={8}
-                  disabled={!navigatorOnline}
-                  value={joinCode}
-                  onChange={(e) =>
-                    setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
-                  }
-                  placeholder="EX: A7K9P2"
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-[#070d1c] border border-cyan-400/40 text-xs font-black tracking-[0.2em] uppercase text-white placeholder:text-slate-500 placeholder:tracking-normal outline-none focus:border-cyan-300 disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  data-testid="join-room-btn"
-                  disabled={!navigatorOnline || joinCode.trim().length < 4}
-                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black italic uppercase text-[10px] tracking-wider cursor-pointer disabled:cursor-not-allowed shrink-0"
-                >
-                  Rejoindre
-                </button>
-              </div>
-            </form>
+          <form
+            onSubmit={handleJoinSubmit}
+            className="p-2 rounded-xl bg-[#0e1930] border border-white/15 flex flex-col gap-1.5 justify-center"
+          >
+            <div className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Rejoindre avec le code d’une salle</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                data-testid="room-code-input"
+                aria-label="Saisir le code de salle"
+                maxLength={8}
+                disabled={!navigatorOnline}
+                value={joinCode}
+                onChange={(e) =>
+                  setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                }
+                placeholder="EX: A7K9P2"
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-[#070d1c] border border-cyan-400/40 text-xs font-black tracking-[0.2em] uppercase text-white placeholder:text-slate-500 placeholder:tracking-normal outline-none focus:border-cyan-300 disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                data-testid="join-room-btn"
+                disabled={!navigatorOnline || joinCode.trim().length < 4}
+                className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black italic uppercase text-[10px] tracking-wider cursor-pointer disabled:cursor-not-allowed shrink-0"
+              >
+                Rejoindre
+              </button>
+            </div>
+          </form>
+
+          {/* Full-width 12-Route Selector (6×2 grid — zero scroll, zero truncation) */}
+          <div className="col-span-2 p-2 rounded-xl bg-[#0e1930] border border-cyan-400/25 flex flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-cyan-300">
+                <MapPin className="w-3 h-3 shrink-0" />
+                <span>Route choisie : {routes[selectedTrackIndex]?.country}</span>
+              </span>
+              <span className="text-[9px] font-bold text-slate-400 tabular-nums">
+                {routes.length} routes disponibles
+              </span>
+            </div>
+            <div className="grid grid-cols-6 gap-1">
+              {routes.map((route) => {
+                const active = selectedTrackIndex === route.index;
+                const flag = FLAG_OPTIONS.find((f) => f.id === route.flagId) ?? FLAG_OPTIONS[0];
+                return (
+                  <button
+                    key={route.id}
+                    type="button"
+                    data-testid={`create-track-btn-${route.index}`}
+                    onClick={() => setSelectedTrackIndex(route.index)}
+                    title={`${route.country} — ${route.circuitName}`}
+                    className={`px-1.5 py-1 rounded-lg border text-left transition-all cursor-pointer flex items-center gap-1 min-w-0 ${
+                      active
+                        ? 'bg-cyan-500/25 border-cyan-300 text-white shadow-[0_0_8px_rgba(34,211,238,0.28)]'
+                        : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2 rounded-xs shrink-0 border border-white/25"
+                      style={{
+                        background: `linear-gradient(90deg, ${flag.colors[0]} 33%, ${flag.colors[1]} 33% 66%, ${flag.colors[2]} 66%)`,
+                      }}
+                    />
+                    <span className="text-[9px] font-bold truncate">{route.country.split('·')[0].trim()}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       ) : (
@@ -409,6 +454,50 @@ export function OnlineLobbyPanel({
                       } ${isHost ? 'cursor-pointer hover:bg-white/15' : 'cursor-default opacity-80'}`}
                     >
                       {mins}m
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Route Selector inside Room (Host chooses, guests see locked choice) */}
+            <div className="px-2 py-1.5 rounded-xl bg-[#0e1930] border border-cyan-400/25">
+              <div className="flex items-center justify-between mb-1">
+                <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-cyan-300 truncate">
+                  <MapPin className="w-2.5 h-2.5 shrink-0" />
+                  <span className="truncate">
+                    {routes[room.trackIndex]?.country ?? 'Sahara'}
+                  </span>
+                </span>
+                <span className="text-[9px] font-bold text-slate-400 shrink-0">
+                  {isHost ? 'Créateur' : 'Fixée'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1 max-h-[54px] overflow-y-auto pr-0.5">
+                {routes.map((route) => {
+                  const active = room.trackIndex === route.index;
+                  const flag = FLAG_OPTIONS.find((f) => f.id === route.flagId) ?? FLAG_OPTIONS[0];
+                  return (
+                    <button
+                      key={route.id}
+                      type="button"
+                      disabled={!isHost}
+                      data-testid={`lobby-track-${route.index}`}
+                      onClick={() => isHost && onSetTrack(route.index)}
+                      title={`${route.country} — ${route.circuitName}`}
+                      className={`px-1 py-0.5 rounded border text-left flex items-center gap-1 min-w-0 transition-all ${
+                        active
+                          ? 'bg-cyan-500/25 border-cyan-300 text-white'
+                          : 'bg-white/5 border-white/10 text-slate-300'
+                      } ${isHost ? 'cursor-pointer hover:bg-white/15' : 'cursor-default opacity-75'}`}
+                    >
+                      <span
+                        className="w-2 h-1.5 rounded-xs shrink-0"
+                        style={{
+                          background: `linear-gradient(90deg, ${flag.colors[0]} 33%, ${flag.colors[1]} 33% 66%, ${flag.colors[2]} 66%)`,
+                        }}
+                      />
+                      <span className="text-[8px] font-bold truncate">{route.country.split('·')[0].trim()}</span>
                     </button>
                   );
                 })}

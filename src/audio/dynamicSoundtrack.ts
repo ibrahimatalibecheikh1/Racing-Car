@@ -505,29 +505,6 @@ export class DynamicSoundtrackEngine {
     this.triggerNoiseBurst(0.28, 3600, 0.26, this.sfxGain);
   }
 
-  public playAnimalHit(): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    // Heavy impact thump + startled low animal growl
-    this.playBump(1.0);
-    const osc = this.ctx.createOscillator();
-    const filter = this.ctx.createBiquadFilter();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(195, now + 0.02);
-    osc.frequency.exponentialRampToValueAtTime(88, now + 0.26);
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(420, now);
-    filter.Q.value = 3.2;
-    gain.gain.setValueAtTime(0.26, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.sfxGain);
-    osc.start(now + 0.02);
-    osc.stop(now + 0.3);
-  }
-
   public playNitroStart(): void {
     if (!this.ctx || !this.sfxGain || this.muted) return;
     const now = this.ctx.currentTime;

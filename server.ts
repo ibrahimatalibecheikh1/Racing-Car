@@ -111,7 +111,13 @@ async function startServer() {
 
       switch (msg.type) {
         case 'room:create': {
-          const res = roomManager.createRoom(clientId, msg.appearance, msg.durationMinutes, nowMs);
+          const res = roomManager.createRoom(
+            clientId,
+            msg.appearance,
+            msg.durationMinutes,
+            nowMs,
+            msg.trackIndex
+          );
           broadcastRoom(res.room.code, () => ({
             type: 'room:state',
             room: roomManager.toRoomPayload(res.room, nowMs),
@@ -146,6 +152,19 @@ async function startServer() {
 
         case 'room:set_duration': {
           const res = roomManager.setRoomDuration(clientId, msg.durationMinutes);
+          if (!res.ok) {
+            sendTo(clientId, { type: 'room:error', message: res.error });
+            return;
+          }
+          broadcastRoom(res.room.code, () => ({
+            type: 'room:state',
+            room: roomManager.toRoomPayload(res.room, nowMs),
+          }));
+          break;
+        }
+
+        case 'room:set_track': {
+          const res = roomManager.setRoomTrack(clientId, msg.trackIndex);
           if (!res.ok) {
             sendTo(clientId, { type: 'room:error', message: res.error });
             return;
@@ -273,7 +292,8 @@ async function startServer() {
             clientId,
             msg.appearance,
             msg.durationMinutes ?? 1,
-            nowMs
+            nowMs,
+            msg.trackIndex
           );
           if (autoStarted) {
             broadcastRoom(room.code, () => ({

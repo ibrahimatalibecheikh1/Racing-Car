@@ -1,3 +1,5 @@
+import { DEFAULT_PLAYER_STATS, type PlayerStats } from './trophies';
+
 export type GameMode = 'solo' | 'timetrial' | 'online';
 export type RimStyle = 'chrome' | 'matte' | 'gold' | 'cyan';
 export type UpgradeKey = 'engine' | 'accel' | 'nitro' | 'bombs';
@@ -15,7 +17,7 @@ export interface FlagSpec {
 }
 
 export interface TerrainSpec {
-  index: number; // 0 = Terrain 1 (Afrique, Niv. 1-20), 1 = Terrain 2 (Maroc, Niv. 21-40), ...
+  index: number;
   id: string;
   country: string;
   circuitName: string;
@@ -25,8 +27,18 @@ export interface TerrainSpec {
   requiredStars: number;
   accentCss: string;
   skyHex: number;
+  skyTintHex: number;
   fogHex: number;
   sunHex: number;
+  groundHex: number;
+  railHex: number;
+  lampHex: number;
+  concreteHex: number;
+  bldgTintHex: number;
+  roadTintHex: number;
+  duneHex: number;
+  hasDunes: boolean;
+  nightMode: boolean;
   mapCoord: { x: number; y: number };
 }
 
@@ -102,6 +114,8 @@ export interface PlayerProfile {
   highestLevel: number;
   levelStars: Record<number, number>;
   completedChallenges: string[];
+  stats: PlayerStats;
+  unlockedTrophyIds: string[];
 }
 
 export const FLAG_OPTIONS: FlagSpec[] = [
@@ -117,6 +131,9 @@ export const FLAG_OPTIONS: FlagSpec[] = [
   { id: 'it', label: 'Italie', shortCode: 'IT', layout: 'vertical', colors: ['#009246', '#ffffff', '#ce2b37'] },
   { id: 'jp', label: 'Japon', shortCode: 'JP', layout: 'circle', colors: ['#ffffff', '#bc002d', '#ffffff'] },
   { id: 'br', label: 'Brésil', shortCode: 'BR', layout: 'diamond', colors: ['#009c3b', '#ffdf00', '#002776'] },
+  { id: 'is', label: 'Islande', shortCode: 'IS', layout: 'horizontal', colors: ['#02529c', '#ffffff', '#dc1e35'] },
+  { id: 'us', label: 'États-Unis', shortCode: 'US', layout: 'horizontal', colors: ['#b22234', '#ffffff', '#3c3b6e'] },
+  { id: 'ae', label: 'Émirats', shortCode: 'AE', layout: 'horizontal', colors: ['#00732f', '#ffffff', '#000000'] },
 ];
 
 const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd' | 'requiredStars'>> = [
@@ -127,8 +144,18 @@ const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd'
     flagId: 'sn',
     accentCss: '#f59e0b',
     skyHex: 0xc8785c,
+    skyTintHex: 0xffd1b3,
     fogHex: 0xd68462,
     sunHex: 0xffd580,
+    groundHex: 0xa87a49,
+    railHex: 0xffb703,
+    lampHex: 0xffd27d,
+    concreteHex: 0x3f3833,
+    bldgTintHex: 0xfde2c4,
+    roadTintHex: 0xffffff,
+    duneHex: 0xd99b52,
+    hasDunes: true,
+    nightMode: false,
     mapCoord: { x: 24, y: 38 },
   },
   {
@@ -137,9 +164,19 @@ const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd'
     circuitName: 'Grand Prix de l’Atlas',
     flagId: 'ma',
     accentCss: '#ef4444',
-    skyHex: 0x7a4e7d,
-    fogHex: 0x9b6482,
-    sunHex: 0xffb36b,
+    skyHex: 0x6b3a6e,
+    skyTintHex: 0xf5b3e3,
+    fogHex: 0x8a5178,
+    sunHex: 0xffa66b,
+    groundHex: 0x7f4c34,
+    railHex: 0xf43f5e,
+    lampHex: 0xfecaca,
+    concreteHex: 0x3d2e38,
+    bldgTintHex: 0xf2cce6,
+    roadTintHex: 0xf8eef5,
+    duneHex: 0xb8664a,
+    hasDunes: true,
+    nightMode: false,
     mapCoord: { x: 31, y: 17 },
   },
   {
@@ -148,9 +185,19 @@ const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd'
     circuitName: 'Lagune d’Abidjan',
     flagId: 'ci',
     accentCss: '#10b981',
-    skyHex: 0x2e6f7e,
-    fogHex: 0x458b94,
+    skyHex: 0x1f6e7c,
+    skyTintHex: 0xa5f3fc,
+    fogHex: 0x2d8a96,
     sunHex: 0xfde047,
+    groundHex: 0x0f4f5c,
+    railHex: 0x10b981,
+    lampHex: 0xa7f3d0,
+    concreteHex: 0x263f47,
+    bldgTintHex: 0xcffafe,
+    roadTintHex: 0xf0fdfc,
+    duneHex: 0x2c7a7b,
+    hasDunes: false,
+    nightMode: false,
     mapCoord: { x: 32, y: 49 },
   },
   {
@@ -160,8 +207,18 @@ const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd'
     flagId: 'ke',
     accentCss: '#84cc16',
     skyHex: 0xb46238,
+    skyTintHex: 0xfde68a,
     fogHex: 0xc77746,
     sunHex: 0xfef08a,
+    groundHex: 0x8a6d29,
+    railHex: 0xa3e635,
+    lampHex: 0xfef08a,
+    concreteHex: 0x3a3726,
+    bldgTintHex: 0xece3b0,
+    roadTintHex: 0xfbf8ec,
+    duneHex: 0xb58d3d,
+    hasDunes: true,
+    nightMode: false,
     mapCoord: { x: 69, y: 51 },
   },
   {
@@ -170,9 +227,19 @@ const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd'
     circuitName: 'Corniche du Cap',
     flagId: 'za',
     accentCss: '#38bdf8',
-    skyHex: 0x24467c,
-    fogHex: 0x3b639c,
+    skyHex: 0x1e4079,
+    skyTintHex: 0x93c5fd,
+    fogHex: 0x2d589c,
     sunHex: 0xfbbf24,
+    groundHex: 0x0d3b5c,
+    railHex: 0x38bdf8,
+    lampHex: 0xbae6fd,
+    concreteHex: 0x24344d,
+    bldgTintHex: 0xbfdbfe,
+    roadTintHex: 0xf1f5ff,
+    duneHex: 0x2563eb,
+    hasDunes: false,
+    nightMode: false,
     mapCoord: { x: 56, y: 84 },
   },
   {
@@ -182,11 +249,153 @@ const BASE_TERRAINS: Array<Omit<TerrainSpec, 'index' | 'levelStart' | 'levelEnd'
     flagId: 'eg',
     accentCss: '#fbbf24',
     skyHex: 0xb37442,
+    skyTintHex: 0xffecb3,
     fogHex: 0xc98a52,
     sunHex: 0xffe484,
+    groundHex: 0xc79958,
+    railHex: 0xfbbf24,
+    lampHex: 0xfef3c7,
+    concreteHex: 0x4a3d2a,
+    bldgTintHex: 0xfae3b4,
+    roadTintHex: 0xfffaf0,
+    duneHex: 0xe2b46b,
+    hasDunes: true,
+    nightMode: false,
     mapCoord: { x: 64, y: 21 },
   },
+  {
+    id: 'japon-tokyo',
+    country: 'Japon · Tokyo',
+    circuitName: 'Autoroute Néon Shuto',
+    flagId: 'jp',
+    accentCss: '#e879f9',
+    skyHex: 0x090c1f,
+    skyTintHex: 0x5c68ff,
+    fogHex: 0x151538,
+    sunHex: 0xf472b6,
+    groundHex: 0x0a1026,
+    railHex: 0xe879f9,
+    lampHex: 0x38bdf8,
+    concreteHex: 0x181c36,
+    bldgTintHex: 0xc4b5fd,
+    roadTintHex: 0xcbd5e1,
+    duneHex: 0x1e1b4b,
+    hasDunes: false,
+    nightMode: true,
+    mapCoord: { x: 85, y: 28 },
+  },
+  {
+    id: 'islande-aurore',
+    country: 'Islande',
+    circuitName: 'Fjords & Aurore Boréale',
+    flagId: 'is',
+    accentCss: '#2dd4bf',
+    skyHex: 0x0d2b3e,
+    skyTintHex: 0x5eead4,
+    fogHex: 0x164257,
+    sunHex: 0x99f6e4,
+    groundHex: 0xcbd5e1,
+    railHex: 0x2dd4bf,
+    lampHex: 0xe0f2fe,
+    concreteHex: 0x334155,
+    bldgTintHex: 0xe2e8f0,
+    roadTintHex: 0xe2e8f0,
+    duneHex: 0xdbeafe,
+    hasDunes: true,
+    nightMode: true,
+    mapCoord: { x: 46, y: 12 },
+  },
+  {
+    id: 'italie-dolomites',
+    country: 'Italie',
+    circuitName: 'Col des Dolomites',
+    flagId: 'it',
+    accentCss: '#22c55e',
+    skyHex: 0x355c7d,
+    skyTintHex: 0xdbeafe,
+    fogHex: 0x527699,
+    sunHex: 0xfff3c4,
+    groundHex: 0x2d4a36,
+    railHex: 0xef4444,
+    lampHex: 0xfef9c3,
+    concreteHex: 0x3b4252,
+    bldgTintHex: 0xf1f5f9,
+    roadTintHex: 0xf4f6f8,
+    duneHex: 0x4b6b52,
+    hasDunes: false,
+    nightMode: false,
+    mapCoord: { x: 52, y: 24 },
+  },
+  {
+    id: 'bresil-rio',
+    country: 'Brésil · Rio',
+    circuitName: 'Baie de Rio Tropicale',
+    flagId: 'br',
+    accentCss: '#4ade80',
+    skyHex: 0x0f766e,
+    skyTintHex: 0x86efac,
+    fogHex: 0x198a7c,
+    sunHex: 0xfacc15,
+    groundHex: 0x14532d,
+    railHex: 0xfacc15,
+    lampHex: 0xfef08a,
+    concreteHex: 0x243b33,
+    bldgTintHex: 0xdcfce7,
+    roadTintHex: 0xf2fbf5,
+    duneHex: 0x166534,
+    hasDunes: false,
+    nightMode: false,
+    mapCoord: { x: 28, y: 68 },
+  },
+  {
+    id: 'etats-unis-canyon',
+    country: 'États-Unis',
+    circuitName: 'Red Rock Canyon',
+    flagId: 'us',
+    accentCss: '#fb923c',
+    skyHex: 0x8f2d26,
+    skyTintHex: 0xfdba74,
+    fogHex: 0xb0412c,
+    sunHex: 0xfde047,
+    groundHex: 0x7c2d12,
+    railHex: 0xf97316,
+    lampHex: 0xffedd5,
+    concreteHex: 0x452720,
+    bldgTintHex: 0xfed7aa,
+    roadTintHex: 0xfcf2eb,
+    duneHex: 0xc2410c,
+    hasDunes: true,
+    nightMode: false,
+    mapCoord: { x: 16, y: 28 },
+  },
+  {
+    id: 'dubai-skyline',
+    country: 'Émirats · Dubaï',
+    circuitName: 'Skyline Futuriste Or',
+    flagId: 'ae',
+    accentCss: '#facc15',
+    skyHex: 0x0e131f,
+    skyTintHex: 0xfbbf24,
+    fogHex: 0x1b2236,
+    sunHex: 0xfde047,
+    groundHex: 0x1c1917,
+    railHex: 0xfacc15,
+    lampHex: 0xfef08a,
+    concreteHex: 0x292524,
+    bldgTintHex: 0xfef3c7,
+    roadTintHex: 0xe5e7eb,
+    duneHex: 0x785a28,
+    hasDunes: true,
+    nightMode: true,
+    mapCoord: { x: 70, y: 34 },
+  },
 ];
+
+export const ROUTE_COUNT = BASE_TERRAINS.length;
+
+export function getAllBaseTerrains(): TerrainSpec[] {
+  return BASE_TERRAINS.map((_, idx) => getTerrainByIndex(idx));
+}
 
 export function getTerrainByIndex(index: number): TerrainSpec {
   const safeIdx = Math.max(0, Math.floor(index));
@@ -518,6 +727,8 @@ export const DEFAULT_PROFILE: PlayerProfile = {
   highestLevel: 1,
   levelStars: {},
   completedChallenges: [],
+  stats: { ...DEFAULT_PLAYER_STATS },
+  unlockedTrophyIds: [],
 };
 
 const PROFILE_STORAGE_KEY = 'racing_car_2027_profile_v3';
@@ -614,6 +825,8 @@ export function sanitizeProfile(raw: Partial<PlayerProfile> | null | undefined):
       upgrades: { ...DEFAULT_PROFILE.upgrades },
       levelStars: {},
       completedChallenges: [],
+      stats: { ...DEFAULT_PLAYER_STATS },
+      unlockedTrophyIds: [],
     };
   }
 
@@ -724,6 +937,21 @@ export function sanitizeProfile(raw: Partial<PlayerProfile> | null | undefined):
     highestLevel,
     levelStars,
     completedChallenges: Array.from(new Set(completedChallenges)),
+    stats: {
+      racesCompleted: clampInt(raw.stats?.racesCompleted, 0, 999_999, 0),
+      soloWins: clampInt(raw.stats?.soloWins, 0, 999_999, 0),
+      podiums: clampInt(raw.stats?.podiums, 0, 999_999, 0),
+      onlineRaces: clampInt(raw.stats?.onlineRaces, 0, 999_999, 0),
+      onlineWins: clampInt(raw.stats?.onlineWins, 0, 999_999, 0),
+      totalOvertakes: clampInt(raw.stats?.totalOvertakes, 0, 9_999_999, 0),
+      totalCoinsCollected: clampInt(raw.stats?.totalCoinsCollected, 0, 99_999_999, 0),
+      bestTopSpeedKmh: clampInt(raw.stats?.bestTopSpeedKmh, 0, 999, 0),
+      flightsCompleted: clampInt(raw.stats?.flightsCompleted, 0, 999_999, 0),
+      timeTrialsPassed: clampInt(raw.stats?.timeTrialsPassed, 0, 999_999, 0),
+    },
+    unlockedTrophyIds: Array.isArray(raw.unlockedTrophyIds)
+      ? Array.from(new Set(raw.unlockedTrophyIds.filter((id): id is string => typeof id === 'string')))
+      : [],
   };
 }
 

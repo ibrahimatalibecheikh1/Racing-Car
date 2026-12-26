@@ -1000,6 +1000,75 @@ test('settings sanitization preserves valid controlMode and falls back to button
   assert.equal(sanitizeSettings({ controlMode: 'infinity' as 'buttons' }).controlMode, 'buttons');
 });
 
+test('settings sanitization validates resolutionMode and graphicsQuality and adapts DPR to phone', async () => {
+  const { computeRenderPixelRatio } = await import('./settings');
+  assert.equal(sanitizeSettings({ resolutionMode: 'low', graphicsQuality: 'low' }).resolutionMode, 'low');
+  assert.equal(sanitizeSettings({ resolutionMode: 'ultra', graphicsQuality: 'high' }).graphicsQuality, 'high');
+  assert.equal(
+    sanitizeSettings({ resolutionMode: '8k' as 'auto', graphicsQuality: 'mega' as 'auto' }).resolutionMode,
+    'auto'
+  );
+  assert.equal(
+    sanitizeSettings({ resolutionMode: '8k' as 'auto', graphicsQuality: 'mega' as 'auto' }).graphicsQuality,
+    'auto'
+  );
+
+  // Small phone (844x390, DPR 3): low < medium < high <= ultra
+  const lowDpr = computeRenderPixelRatio({
+    resolutionMode: 'low',
+    adaptiveTier: 'medium',
+    devicePixelRatio: 3,
+    viewportWidth: 844,
+    viewportHeight: 390,
+    isMobile: true,
+  });
+  const medDpr = computeRenderPixelRatio({
+    resolutionMode: 'medium',
+    adaptiveTier: 'medium',
+    devicePixelRatio: 3,
+    viewportWidth: 844,
+    viewportHeight: 390,
+    isMobile: true,
+  });
+  const highDpr = computeRenderPixelRatio({
+    resolutionMode: 'high',
+    adaptiveTier: 'medium',
+    devicePixelRatio: 3,
+    viewportWidth: 844,
+    viewportHeight: 390,
+    isMobile: true,
+  });
+  const ultraDpr = computeRenderPixelRatio({
+    resolutionMode: 'ultra',
+    adaptiveTier: 'medium',
+    devicePixelRatio: 3,
+    viewportWidth: 844,
+    viewportHeight: 390,
+    isMobile: true,
+  });
+  assert.ok(lowDpr < medDpr && medDpr <= highDpr && highDpr < ultraDpr);
+  assert.ok(ultraDpr <= 2.5);
+
+  // Auto mode scales with adaptiveTier
+  const autoLow = computeRenderPixelRatio({
+    resolutionMode: 'auto',
+    adaptiveTier: 'low',
+    devicePixelRatio: 2,
+    viewportWidth: 844,
+    viewportHeight: 390,
+    isMobile: true,
+  });
+  const autoHigh = computeRenderPixelRatio({
+    resolutionMode: 'auto',
+    adaptiveTier: 'high',
+    devicePixelRatio: 2,
+    viewportWidth: 844,
+    viewportHeight: 390,
+    isMobile: true,
+  });
+  assert.ok(autoLow < autoHigh);
+});
+
 
 
 

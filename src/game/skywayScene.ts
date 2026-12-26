@@ -16,7 +16,12 @@ import { createSupercarMesh, type CarMeshRig } from './carMesh';
 import { CAR_CATALOG, getEquippedCarSpec, getTerrainByIndex, getTerrainForLevel, type PlayerProfile } from './profile';
 import { MPS_TO_KMH, type RaceWorldState, type RacerState } from './raceEngine';
 import type { OnlinePlayerAppearance } from '../shared/multiplayerTypes';
-import type { CameraView } from './settings';
+import {
+  computeRenderPixelRatio,
+  type CameraView,
+  type GraphicsQuality,
+  type ResolutionMode,
+} from './settings';
 
 const _sample: TrackSample = {
   s: 0,
@@ -79,9 +84,20 @@ export function detectSoftwareWebGL(): boolean {
   }
 }
 
+export interface DisplayRenderInfo {
+  cssWidth: number;
+  cssHeight: number;
+  renderWidth: number;
+  renderHeight: number;
+  pixelRatio: number;
+  devicePixelRatio: number;
+  effectiveTier: 'low' | 'medium' | 'high';
+  isMobile: boolean;
+}
+
 export interface SkywaySceneController {
   syncFromState: (state: RaceWorldState, dt: number, elapsedSec: number) => void;
-  renderFrame: () => void;
+  renderFrame: (skipAdaptive?: boolean) => void;
   resize: (width: number, height: number) => void;
   setPlayerCarColor: (colorHex: number) => void;
   applyPlayerCustomization: (profile: PlayerProfile) => void;
@@ -89,6 +105,8 @@ export interface SkywaySceneController {
   setGarageShowcase: (enabled: boolean, yawRad: number, pitchRad?: number) => void;
   setCameraView: (view: CameraView) => void;
   setCameraShakeEnabled: (enabled: boolean) => void;
+  setDisplayQuality: (resolution: ResolutionMode, graphics: GraphicsQuality) => void;
+  getRenderInfo: () => DisplayRenderInfo;
   dispose: () => void;
   isSoftwareGl: boolean;
   afterDraw: (cb: () => void) => number;
@@ -171,21 +189,50 @@ function buildRibbonGeometry(
 
 export function createSkywayScene(container: HTMLElement): SkywaySceneController {
   const isSoftwareGl = detectSoftwareWebGL();
+  const isMobileDevice =
+    !isSoftwareGl &&
+    (typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+        Math.min(window.innerWidth, window.innerHeight) <= 520));
   const width = Math.max(container.clientWidth || 360, 100);
   const height = Math.max(container.clientHeight || 640, 100);
 
+  type QualityTier = 'high' | 'balanced' | 'smooth';
+  let resolutionModePref: ResolutionMode = 'auto';
+  let graphicsQualityPref: GraphicsQuality = 'auto';
+  let qualityTier: QualityTier = isSoftwareGl ? 'smooth' : isMobileDevice ? 'balanced' : 'high';
+  const tierToSimple = (t: QualityTier): 'low' | 'medium' | 'high' =>
+    t === 'smooth' ? 'low' : t === 'balanced' ? 'medium' : 'high';
+  const simpleToTier = (g: 'low' | 'medium' | 'high'): QualityTier =>
+    g === 'low' ? 'smooth' : g === 'medium' ? 'balanced' : 'high';
+
+  const getTargetPixelRatio = (tier: QualityTier, vw = width, vh = height): number => {
+    if (isSoftwareGl && resolutionModePref === 'auto') return 1;
+    const dpr = computeRenderPixelRatio({
+      resolutionMode: resolutionModePref,
+      adaptiveTier: tierToSimple(tier),
+      devicePixelRatio: window.devicePixelRatio || 1,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      isMobile: isMobileDevice,
+    });
+    return isSoftwareGl ? Math.min(1, dpr) : dpr;
+  };
+
   const renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && !isMobileDevice,
     powerPreference: 'high-performance',
     preserveDrawingBuffer: isSoftwareGl,
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(getTargetPixelRatio(qualityTier, width, height));
   renderer.setSize(width, height);
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = !isSoftwareGl && qualityTier === 'high';
+  renderer.shadowMap.type = isMobileDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
   container.innerHTML = '';
   container.appendChild(renderer.domElement);
@@ -255,9 +302,9 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   const sunKeyLight = new THREE.DirectionalLight(0xffbd80, 1.88);
   sunKeyLight.position.set(45, 75, -120);
-  sunKeyLight.castShadow = !isSoftwareGl;
-  sunKeyLight.shadow.mapSize.width = 1024;
-  sunKeyLight.shadow.mapSize.height = 1024;
+  sunKeyLight.castShadow = !isSoftwareGl && qualityTier === 'high';
+  sunKeyLight.shadow.mapSize.width = isMobileDevice ? 512 : 1024;
+  sunKeyLight.shadow.mapSize.height = isMobileDevice ? 512 : 1024;
   sunKeyLight.shadow.camera.near = 1;
   sunKeyLight.shadow.camera.far = 140;
   const d = 28;
@@ -1192,11 +1239,16 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     color: new THREE.Color(0xffaa33),
   }));
   let particleCursor = 0;
+  let particlePoolDirty = false;
+  let activeParticleCount = 0;
 
   function spawnSparkBurst(wx: number, wy: number, wz: number, count: number, colorHex: number) {
-    for (let i = 0; i < count; i++) {
+    const scaledCount =
+      qualityTier === 'smooth' ? Math.max(4, Math.round(count * 0.55)) : qualityTier === 'balanced' ? Math.max(6, Math.round(count * 0.8)) : count;
+    for (let i = 0; i < scaledCount; i++) {
       const p = particles[particleCursor];
       particleCursor = (particleCursor + 1) % PARTICLE_COUNT;
+      if (!p.active) activeParticleCount++;
       p.active = true;
       p.x = wx + (Math.random() - 0.5) * 0.7;
       p.y = wy + 0.3 + Math.random() * 0.4;
@@ -1363,23 +1415,27 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     return geo;
   }
 
-  // Real-time WebGLRenderTargets for central + left/right wing mirrors
+  // Real-time WebGLRenderTargets for central + left/right wing mirrors (scaled down on mobile)
   const mirrorRtOpts: THREE.RenderTargetOptions = {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: true,
     stencilBuffer: false,
   };
-  const centerMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(256, 96, mirrorRtOpts));
-  const leftMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(160, 112, mirrorRtOpts));
-  const rightMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(160, 112, mirrorRtOpts));
+  const centerMw = isMobileDevice ? 192 : 256;
+  const centerMh = isMobileDevice ? 72 : 96;
+  const sideMw = isMobileDevice ? 128 : 160;
+  const sideMh = isMobileDevice ? 88 : 112;
+  const centerMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(centerMw, centerMh, mirrorRtOpts));
+  const leftMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(sideMw, sideMh, mirrorRtOpts));
+  const rightMirrorRt = trackCockpit(new THREE.WebGLRenderTarget(sideMw, sideMh, mirrorRtOpts));
   centerMirrorRt.texture.generateMipmaps = false;
   leftMirrorRt.texture.generateMipmaps = false;
   rightMirrorRt.texture.generateMipmaps = false;
 
-  const centerMirrorCam = new THREE.PerspectiveCamera(56, 256 / 96, 0.35, 360);
-  const leftMirrorCam = new THREE.PerspectiveCamera(54, 160 / 112, 0.35, 320);
-  const rightMirrorCam = new THREE.PerspectiveCamera(54, 160 / 112, 0.35, 320);
+  const centerMirrorCam = new THREE.PerspectiveCamera(56, centerMw / centerMh, 0.35, 320);
+  const leftMirrorCam = new THREE.PerspectiveCamera(54, sideMw / sideMh, 0.35, 280);
+  const rightMirrorCam = new THREE.PerspectiveCamera(54, sideMw / sideMh, 0.35, 280);
 
   const centerMirrorMat = trackCockpit(
     new THREE.MeshBasicMaterial({ map: centerMirrorRt.texture })
@@ -1792,10 +1848,12 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
     // 2B. Roadside Jumping & Cheering Spectators holding Country Flags & User Name Placards
     const showSpectators = !garageShowcaseEnabled && state.racers.length > 0;
+    const maxVisibleSpectators =
+      qualityTier === 'smooth' ? 6 : qualityTier === 'balanced' ? 10 : spectatorClusters.length;
     const baseSpecSlot = Math.max(0, Math.floor((player.s - 18) / 22));
     for (let i = 0; i < spectatorClusters.length; i++) {
       const cluster = spectatorClusters[i];
-      if (!showSpectators) {
+      if (!showSpectators || i >= maxVisibleSpectators) {
         cluster.root.visible = false;
         continue;
       }
@@ -1871,36 +1929,47 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       }
     }
 
-    // Update pooled particles in-place
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      const p = particles[i];
-      if (!p.active) {
-        _pos.set(0, -999, 0);
-        _scale.set(0.001, 0.001, 0.001);
+    // Update pooled particles in-place (skip GPU upload when idle)
+    if (activeParticleCount > 0 || particlePoolDirty) {
+      let alive = 0;
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const p = particles[i];
+        if (!p.active) {
+          _pos.set(0, -999, 0);
+          _scale.set(0.001, 0.001, 0.001);
+          _quat.identity();
+          _mat4.compose(_pos, _quat, _scale);
+          sparkInstanced.setMatrixAt(i, _mat4);
+          continue;
+        }
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          p.active = false;
+          _pos.set(0, -999, 0);
+          _scale.set(0.001, 0.001, 0.001);
+          _quat.identity();
+          _mat4.compose(_pos, _quat, _scale);
+          sparkInstanced.setMatrixAt(i, _mat4);
+          continue;
+        }
+        alive++;
+        p.vy -= 14 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        const t = 1 - p.life / p.maxLife;
+        _pos.set(p.x, p.y, p.z);
+        _scale.set(t, t, t);
         _quat.identity();
         _mat4.compose(_pos, _quat, _scale);
         sparkInstanced.setMatrixAt(i, _mat4);
-        continue;
+        sparkInstanced.setColorAt(i, p.color);
       }
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        continue;
-      }
-      p.vy -= 14 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      const t = 1 - p.life / p.maxLife;
-      _pos.set(p.x, p.y, p.z);
-      _scale.set(t, t, t);
-      _quat.identity();
-      _mat4.compose(_pos, _quat, _scale);
-      sparkInstanced.setMatrixAt(i, _mat4);
-      sparkInstanced.setColorAt(i, p.color);
+      activeParticleCount = alive;
+      particlePoolDirty = alive > 0;
+      sparkInstanced.instanceMatrix.needsUpdate = true;
+      if (sparkInstanced.instanceColor) sparkInstanced.instanceColor.needsUpdate = true;
     }
-    sparkInstanced.instanceMatrix.needsUpdate = true;
-    if (sparkInstanced.instanceColor) sparkInstanced.instanceColor.needsUpdate = true;
 
     // 4. Camera Rig (Garage 360 Turntable vs Title Pan vs Gameplay Chase Cam)
     sampleTrackAt(player.s, _camSample);
@@ -2163,7 +2232,120 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     sunKeyLight.target.updateMatrixWorld();
   }
 
-  function renderFrame() {
+  let mirrorFrameCounter = 0;
+  let prevMirrorsRendered = false;
+  let lastPerfSampleMs = 0;
+  let perfWindowStartMs = 0;
+  let perfFrameCount = 0;
+  let smoothUpgradeStreak = 0;
+  let qualityCooldownUntilMs = 0;
+
+  function applyEffectiveQuality(nextTier: QualityTier, forceResize = false) {
+    const tierChanged = nextTier !== qualityTier;
+    qualityTier = nextTier;
+    const cw = Math.max(container.clientWidth || width, 100);
+    const ch = Math.max(container.clientHeight || height, 100);
+    const nextDpr = getTargetPixelRatio(qualityTier, cw, ch);
+    if (forceResize || Math.abs(renderer.getPixelRatio() - nextDpr) > 0.02) {
+      renderer.setPixelRatio(nextDpr);
+      renderer.setSize(cw, ch, false);
+    }
+    const wantShadow =
+      !isSoftwareGl &&
+      (graphicsQualityPref === 'high' ? true : qualityTier === 'high' && !isMobileDevice);
+    if (sunKeyLight.castShadow !== wantShadow || renderer.shadowMap.autoUpdate !== wantShadow) {
+      sunKeyLight.castShadow = wantShadow;
+      renderer.shadowMap.autoUpdate = wantShadow;
+      if (wantShadow) renderer.shadowMap.needsUpdate = true;
+    }
+    if (tierChanged) {
+      qualityCooldownUntilMs = performance.now() + 1600;
+    }
+  }
+
+  function setDisplayQuality(resolution: ResolutionMode, graphics: GraphicsQuality) {
+    const prevRes = resolutionModePref;
+    const prevGfx = graphicsQualityPref;
+    resolutionModePref = resolution;
+    graphicsQualityPref = graphics;
+    const nextTier: QualityTier =
+      graphics === 'auto'
+        ? prevGfx !== 'auto'
+          ? isSoftwareGl
+            ? 'smooth'
+            : isMobileDevice
+            ? 'balanced'
+            : 'high'
+          : qualityTier
+        : simpleToTier(graphics);
+    lastPerfSampleMs = 0;
+    perfFrameCount = 0;
+    smoothUpgradeStreak = 0;
+    applyEffectiveQuality(nextTier, prevRes !== resolution || prevGfx !== graphics);
+  }
+
+  function getRenderInfo(): DisplayRenderInfo {
+    const cw = Math.max(container.clientWidth || width, 100);
+    const ch = Math.max(container.clientHeight || height, 100);
+    const pr = renderer.getPixelRatio();
+    return {
+      cssWidth: Math.round(cw),
+      cssHeight: Math.round(ch),
+      renderWidth: Math.round(renderer.domElement.width),
+      renderHeight: Math.round(renderer.domElement.height),
+      pixelRatio: Number(pr.toFixed(2)),
+      devicePixelRatio: Number((window.devicePixelRatio || 1).toFixed(2)),
+      effectiveTier: tierToSimple(qualityTier),
+      isMobile: isMobileDevice,
+    };
+  }
+
+  function updateAdaptiveQuality() {
+    if (isSoftwareGl || graphicsQualityPref !== 'auto' || document.hidden) return;
+    const now = performance.now();
+    if (now < qualityCooldownUntilMs) {
+      lastPerfSampleMs = now;
+      perfWindowStartMs = now;
+      perfFrameCount = 0;
+      return;
+    }
+    if (lastPerfSampleMs === 0) {
+      lastPerfSampleMs = now;
+      perfWindowStartMs = now;
+      return;
+    }
+    const frameMs = now - lastPerfSampleMs;
+    lastPerfSampleMs = now;
+    if (frameMs > 250 || frameMs < 1) {
+      perfWindowStartMs = now;
+      perfFrameCount = 0;
+      return;
+    }
+    perfFrameCount++;
+    const elapsed = now - perfWindowStartMs;
+    if (elapsed >= 900 && perfFrameCount >= 8) {
+      const avgMs = elapsed / perfFrameCount;
+      perfWindowStartMs = now;
+      perfFrameCount = 0;
+      if (avgMs > 22) {
+        smoothUpgradeStreak = 0;
+        if (qualityTier === 'high') applyEffectiveQuality('balanced');
+        else if (qualityTier === 'balanced') applyEffectiveQuality('smooth');
+      } else if (avgMs < 13.5) {
+        smoothUpgradeStreak++;
+        if (smoothUpgradeStreak >= 2) {
+          smoothUpgradeStreak = 0;
+          if (qualityTier === 'smooth') applyEffectiveQuality('balanced');
+          else if (qualityTier === 'balanced' && !isMobileDevice) applyEffectiveQuality('high');
+        }
+      } else {
+        smoothUpgradeStreak = 0;
+      }
+    }
+  }
+
+  function renderFrame(skipAdaptive = false) {
+    if (!skipAdaptive) updateAdaptiveQuality();
     if (mirrorsActive && cockpitGroup.visible) {
       const prevShadowAuto = renderer.shadowMap.autoUpdate;
       const prevSkyPosX = skyDome.position.x;
@@ -2173,22 +2355,46 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       renderer.shadowMap.autoUpdate = false;
       cockpitGroup.visible = false;
 
-      skyDome.position.copy(centerMirrorCam.position);
-      renderer.setRenderTarget(centerMirrorRt);
-      renderer.render(scene, centerMirrorCam);
+      if (qualityTier === 'high' || !prevMirrorsRendered) {
+        skyDome.position.copy(centerMirrorCam.position);
+        renderer.setRenderTarget(centerMirrorRt);
+        renderer.render(scene, centerMirrorCam);
 
-      skyDome.position.copy(leftMirrorCam.position);
-      renderer.setRenderTarget(leftMirrorRt);
-      renderer.render(scene, leftMirrorCam);
+        skyDome.position.copy(leftMirrorCam.position);
+        renderer.setRenderTarget(leftMirrorRt);
+        renderer.render(scene, leftMirrorCam);
 
-      skyDome.position.copy(rightMirrorCam.position);
-      renderer.setRenderTarget(rightMirrorRt);
-      renderer.render(scene, rightMirrorCam);
+        skyDome.position.copy(rightMirrorCam.position);
+        renderer.setRenderTarget(rightMirrorRt);
+        renderer.render(scene, rightMirrorCam);
+      } else {
+        const shouldRender = qualityTier === 'balanced' || mirrorFrameCounter % 2 === 0;
+        if (shouldRender) {
+          const slot = (qualityTier === 'balanced' ? mirrorFrameCounter : Math.floor(mirrorFrameCounter / 2)) % 3;
+          if (slot === 0) {
+            skyDome.position.copy(centerMirrorCam.position);
+            renderer.setRenderTarget(centerMirrorRt);
+            renderer.render(scene, centerMirrorCam);
+          } else if (slot === 1) {
+            skyDome.position.copy(leftMirrorCam.position);
+            renderer.setRenderTarget(leftMirrorRt);
+            renderer.render(scene, leftMirrorCam);
+          } else {
+            skyDome.position.copy(rightMirrorCam.position);
+            renderer.setRenderTarget(rightMirrorRt);
+            renderer.render(scene, rightMirrorCam);
+          }
+        }
+        mirrorFrameCounter++;
+      }
 
+      prevMirrorsRendered = true;
       renderer.setRenderTarget(null);
       skyDome.position.set(prevSkyPosX, prevSkyPosY, prevSkyPosZ);
       cockpitGroup.visible = true;
       renderer.shadowMap.autoUpdate = prevShadowAuto;
+    } else {
+      prevMirrorsRendered = false;
     }
     renderer.render(scene, camera);
   }
@@ -2198,6 +2404,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     const h = Math.max(newHeight, 100);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(getTargetPixelRatio(qualityTier, w, h));
     renderer.setSize(w, h);
   }
 
@@ -2404,6 +2611,8 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     setGarageShowcase,
     setCameraView,
     setCameraShakeEnabled,
+    setDisplayQuality,
+    getRenderInfo,
     dispose,
     isSoftwareGl,
     afterDraw,

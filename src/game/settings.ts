@@ -3,6 +3,8 @@ export type SteeringSensitivity = 'low' | 'normal' | 'high';
 export type SpeedUnit = 'kmh' | 'mph';
 export type ControlMode = 'buttons' | 'wheel' | 'slider';
 export type CameraView = 'interior' | 'chase';
+export type ResolutionMode = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
 
 export interface GameSettings {
   musicVolume: number; // 0..1
@@ -14,6 +16,8 @@ export interface GameSettings {
   cameraShake: boolean;
   speedUnit: SpeedUnit;
   carColorHex: number;
+  resolutionMode: ResolutionMode;
+  graphicsQuality: GraphicsQuality;
 }
 
 export const CAR_COLOR_PRESETS: Array<{ id: string; label: string; hex: number; css: string }> = [
@@ -34,6 +38,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraShake: true,
   speedUnit: 'kmh',
   carColorHex: 0xb80e2a,
+  resolutionMode: 'auto',
+  graphicsQuality: 'auto',
 };
 
 const SETTINGS_STORAGE_KEY = 'apex_skyway_settings_v1';
@@ -71,6 +77,23 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
     ? (raw.carColorHex as number)
     : DEFAULT_SETTINGS.carColorHex;
 
+  const validResolution: ResolutionMode =
+    raw.resolutionMode === 'auto' ||
+    raw.resolutionMode === 'low' ||
+    raw.resolutionMode === 'medium' ||
+    raw.resolutionMode === 'high' ||
+    raw.resolutionMode === 'ultra'
+      ? raw.resolutionMode
+      : DEFAULT_SETTINGS.resolutionMode;
+
+  const validGraphics: GraphicsQuality =
+    raw.graphicsQuality === 'auto' ||
+    raw.graphicsQuality === 'low' ||
+    raw.graphicsQuality === 'medium' ||
+    raw.graphicsQuality === 'high'
+      ? raw.graphicsQuality
+      : DEFAULT_SETTINGS.graphicsQuality;
+
   return {
     musicVolume: clamp01(raw.musicVolume, DEFAULT_SETTINGS.musicVolume),
     sfxVolume: clamp01(raw.sfxVolume, DEFAULT_SETTINGS.sfxVolume),
@@ -81,6 +104,8 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
     cameraShake: typeof raw.cameraShake === 'boolean' ? raw.cameraShake : DEFAULT_SETTINGS.cameraShake,
     speedUnit: validUnit,
     carColorHex: validColor,
+    resolutionMode: validResolution,
+    graphicsQuality: validGraphics,
   };
 }
 
@@ -110,4 +135,49 @@ export function getSensitivityMultiplier(sensitivity: SteeringSensitivity): numb
 
 export function convertSpeed(kmh: number, unit: SpeedUnit): number {
   return Math.round(unit === 'mph' ? kmh * 0.621371 : kmh);
+}
+
+/**
+ * Computes a WebGL pixel ratio adapted to the device's physical screen size,
+ * devicePixelRatio, player-selected resolution preset, and adaptive tier.
+ */
+export function computeRenderPixelRatio(params: {
+  resolutionMode: ResolutionMode;
+  adaptiveTier: 'low' | 'medium' | 'high';
+  devicePixelRatio: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  isMobile: boolean;
+}): number {
+  const rawDpr = Number.isFinite(params.devicePixelRatio)
+    ? Math.max(1, Math.min(3, params.devicePixelRatio))
+    : 1;
+  const shortSide = Math.max(1, Math.min(params.viewportWidth || 390, params.viewportHeight || 390));
+
+  const clampByShortSide = (targetPx: number, maxDprCap: number): number => {
+    const ratioForTarget = targetPx / shortSide;
+    return Math.max(0.65, Math.min(maxDprCap, ratioForTarget));
+  };
+
+  if (params.resolutionMode === 'low') {
+    return clampByShortSide(540, Math.min(rawDpr, 0.9));
+  }
+  if (params.resolutionMode === 'medium') {
+    return clampByShortSide(720, Math.min(rawDpr, 1.15));
+  }
+  if (params.resolutionMode === 'high') {
+    return clampByShortSide(1080, Math.min(rawDpr, 1.65));
+  }
+  if (params.resolutionMode === 'ultra') {
+    return Math.max(1, Math.min(rawDpr, 2.5));
+  }
+
+  // 'auto': adapt cleanly to phone hardware tier & screen resolution
+  if (params.adaptiveTier === 'low') {
+    return Math.min(rawDpr, params.isMobile ? 0.85 : 1.0);
+  }
+  if (params.adaptiveTier === 'medium') {
+    return Math.min(rawDpr, params.isMobile ? 1.15 : 1.25);
+  }
+  return Math.min(rawDpr, params.isMobile ? 1.35 : 1.5);
 }

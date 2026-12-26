@@ -235,13 +235,13 @@ const SOLO_ROSTER: Array<{
   baseKmh: number;
   aiStyle: RacerState['aiStyle'];
 }> = [
-  { name: 'Veloce Blu', colorHex: 0x1d70e8, accentHex: 0xb6ff2e, flagId: 'ci', startS: 44, startLane: -2.1, baseKmh: 218, aiStyle: 'sweeper' },
-  { name: 'Verde Corsa', colorHex: 0x18a957, accentHex: 0xffffff, flagId: 'br', startS: 48, startLane: 2.1, baseKmh: 222, aiStyle: 'blocker' },
-  { name: 'Solstice V8', colorHex: 0xf59e0b, accentHex: 0x18181b, flagId: 'sn', startS: 96, startLane: -1.6, baseKmh: 228, aiStyle: 'sprinter' },
-  { name: 'Kurogane RS', colorHex: 0x7c3aed, accentHex: 0x38bdf8, flagId: 'ke', startS: 144, startLane: 1.8, baseKmh: 233, aiStyle: 'sweeper' },
+  { name: 'Veloce Blu', colorHex: 0x1d70e8, accentHex: 0xb6ff2e, flagId: 'ci', startS: 44, startLane: -3.2, baseKmh: 218, aiStyle: 'sweeper' },
+  { name: 'Verde Corsa', colorHex: 0x18a957, accentHex: 0xffffff, flagId: 'br', startS: 48, startLane: 3.2, baseKmh: 222, aiStyle: 'blocker' },
+  { name: 'Solstice V8', colorHex: 0xf59e0b, accentHex: 0x18181b, flagId: 'sn', startS: 96, startLane: -2.6, baseKmh: 228, aiStyle: 'sprinter' },
+  { name: 'Kurogane RS', colorHex: 0x7c3aed, accentHex: 0x38bdf8, flagId: 'ke', startS: 144, startLane: 2.8, baseKmh: 233, aiStyle: 'sweeper' },
   { name: 'Titane Apex', colorHex: 0xe2e8f0, accentHex: 0xef4444, flagId: 'fr', startS: 192, startLane: 0.0, baseKmh: 238, aiStyle: 'sprinter' },
-  { name: 'Azur Drift', colorHex: 0x06b6d4, accentHex: 0xfef08a, flagId: 'ma', startS: 14, startLane: 2.4, baseKmh: 210, aiStyle: 'steady' },
-  { name: 'Obsidienne', colorHex: 0x334155, accentHex: 0xf97316, flagId: 'ml', startS: 8, startLane: -2.4, baseKmh: 206, aiStyle: 'steady' },
+  { name: 'Azur Drift', colorHex: 0x06b6d4, accentHex: 0xfef08a, flagId: 'ma', startS: 14, startLane: 4.4, baseKmh: 210, aiStyle: 'steady' },
+  { name: 'Obsidienne', colorHex: 0x334155, accentHex: 0xf97316, flagId: 'ml', startS: 8, startLane: -4.4, baseKmh: 206, aiStyle: 'steady' },
 ];
 
 const _scratchSample: TrackSample = {
@@ -291,7 +291,7 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
   const diff = getLevelDifficultyConfig(level);
   const items: TrackItem[] = [];
   let nextId = 1;
-  const lanes = [-3.3, -1.2, 1.2, 3.3];
+  const lanes = [-5.4, -1.8, 1.8, 5.4];
 
   const stepMeters = Math.max(34, 48 - Math.floor((level - 1) * 0.8));
   const maxItemS = mode === 'online' ? ONLINE_MAX_TRACK_LENGTH - 150 : TRACK_LENGTH - 110;
@@ -755,16 +755,18 @@ export function stepRaceSimulation(
   sampleTrackAt(player.s, _scratchSample);
   const trackCurv = _scratchSample.curvature;
 
-  // Slipstream drafting behind any rival
+  // Slipstream drafting behind any rival (only while moving)
   let drafting = false;
-  for (let i = 0; i < state.racers.length; i++) {
-    if (i === state.playerIndex) continue;
-    const rival = state.racers[i];
-    const ds = rival.s - player.s;
-    const dl = Math.abs(rival.laneX - player.laneX);
-    if (ds > 3.5 && ds < 24 && dl < 1.75) {
-      drafting = true;
-      break;
+  if (player.speedMps > 5) {
+    for (let i = 0; i < state.racers.length; i++) {
+      if (i === state.playerIndex) continue;
+      const rival = state.racers[i];
+      const ds = rival.s - player.s;
+      const dl = Math.abs(rival.laneX - player.laneX);
+      if (ds > 3.5 && ds < 24 && dl < 1.75) {
+        drafting = true;
+        break;
+      }
     }
   }
   state.isDrafting = drafting;
@@ -1466,16 +1468,22 @@ export function syncOnlineRemoteRacers(
     const racer = state.racers.find((r) => r.id === remote.id);
     if (!racer) continue;
 
-    const ds = remote.s - racer.s;
+    const safeS = Number.isFinite(remote.s) ? Math.max(0, remote.s) : racer.s;
+    const safeLane = Number.isFinite(remote.laneX)
+      ? Math.max(-MAX_LANE_X, Math.min(MAX_LANE_X, remote.laneX))
+      : racer.laneX;
+    const safeSpeed = Number.isFinite(remote.speedMps) ? Math.max(0, remote.speedMps) : racer.speedMps;
+
+    const ds = safeS - racer.s;
     if (Math.abs(ds) > 18) {
-      racer.s = remote.s;
+      racer.s = safeS;
     } else {
       racer.s += ds * 0.45;
     }
-    racer.laneX += (remote.laneX - racer.laneX) * 0.45;
-    racer.speedMps = remote.speedMps;
-    racer.steerAngle = remote.steerAngle;
-    racer.bodyRoll = remote.bodyRoll;
+    racer.laneX += (safeLane - racer.laneX) * 0.45;
+    racer.speedMps = safeSpeed;
+    racer.steerAngle = Number.isFinite(remote.steerAngle) ? remote.steerAngle : 0;
+    racer.bodyRoll = Number.isFinite(remote.bodyRoll) ? remote.bodyRoll : 0;
     racer.shieldTimer = remote.shieldActive ? Math.max(racer.shieldTimer, 0.8) : 0;
     racer.speedBoostTimer =
       remote.speedBoostActive || remote.isBoosting ? Math.max(racer.speedBoostTimer, 0.4) : 0;

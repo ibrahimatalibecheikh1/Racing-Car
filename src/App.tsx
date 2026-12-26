@@ -38,7 +38,7 @@ import {
   type GameSettings,
 } from './game/settings';
 import { TRACK_LENGTH, getRoadZoneLabel } from './game/trackMath';
-import { createSkywayScene, type SkywaySceneController } from './game/skywayScene';
+import { createSkywayScene, type DisplayRenderInfo, type SkywaySceneController } from './game/skywayScene';
 import { DynamicSoundtrackEngine } from './audio/dynamicSoundtrack';
 import { IntroSplash } from './components/IntroSplash';
 import { TitleOverlay, type HubTab } from './components/TitleOverlay';
@@ -161,6 +161,8 @@ export default function App() {
   const [trophiesOpen, setTrophiesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(initialSettings);
+  const [renderInfo, setRenderInfo] = useState<DisplayRenderInfo | null>(null);
+  const elapsedTotalSecRef = useRef(0);
   const [profile, setProfile] = useState<PlayerProfile>(initialProfile);
 
   const onlineClientRef = useRef<OnlineRaceClient | null>(null);
@@ -186,7 +188,7 @@ export default function App() {
     saveProfile(next);
     sceneRef.current?.applyPlayerCustomization(next);
     if (onlineClientRef.current?.connected) {
-      onlineClientRef.current.send({
+      onlineClientRef.current.sendIfConnected({
         type: 'room:update_appearance',
         appearance: profileToAppearance(next),
       });
@@ -203,6 +205,13 @@ export default function App() {
       soundRef.current?.setMood(next.soundtrackMood);
       sceneRef.current?.setCameraShakeEnabled(next.cameraShake);
       sceneRef.current?.setCameraView(next.cameraView);
+      sceneRef.current?.setDisplayQuality(next.resolutionMode, next.graphicsQuality);
+      if (sceneRef.current) {
+        if (gameStateRef.current.phase === 'paused' || activeHubTabRef.current === 'garage') {
+          sceneRef.current.renderFrame(true);
+        }
+        setRenderInfo(sceneRef.current.getRenderInfo());
+      }
       if (next.carColorHex !== profileRef.current.carColorHex) {
         applyProfile({
           ...profileRef.current,
@@ -258,6 +267,7 @@ export default function App() {
       steerAxisRef.current = 0;
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
       dropSpikeRef.current = false;
 
       const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
@@ -359,6 +369,7 @@ export default function App() {
     steerAxisRef.current = 0;
     sliderTargetRef.current = null;
     touchBoostRef.current = false;
+    touchRunRef.current = false;
     dropSpikeRef.current = false;
 
     if (inOnlineRace) {
@@ -381,6 +392,8 @@ export default function App() {
         if (client.clientId) setOnlineClientId(client.clientId);
         if (!conn) {
           triggerInternetDisconnectStopRef.current();
+        } else if (gameStateRef.current.phase === 'title') {
+          setInternetLostModal(false);
         }
       });
 
@@ -395,6 +408,12 @@ export default function App() {
             gameStateRef.current.mode === 'online' &&
             gameStateRef.current.phase === 'gameover'
           ) {
+            keysHeldRef.current.clear();
+            steerAxisRef.current = 0;
+            sliderTargetRef.current = null;
+            touchBoostRef.current = false;
+            touchRunRef.current = false;
+            dropSpikeRef.current = false;
             const fresh = createInitialRaceState(gameStateRef.current.bestTimeMs, {
               mode: 'solo',
               level: profileRef.current.currentLevel,
@@ -404,6 +423,7 @@ export default function App() {
             gameStateRef.current = fresh;
             sceneRef.current?.applyPlayerCustomization(profileRef.current);
             setFinishSnapshot(null);
+            setNewlyUnlockedTrophies([]);
             setActiveMode('solo');
             setShowOnlineHub(true);
             syncBodyState('title');
@@ -476,6 +496,7 @@ export default function App() {
       keysHeldRef.current.clear();
       sliderTargetRef.current = null;
       touchBoostRef.current = false;
+      touchRunRef.current = false;
       gameStateRef.current.phase = 'paused';
       syncBodyState('paused');
     } else if (current === 'paused') {
@@ -495,9 +516,9 @@ export default function App() {
     sceneRef.current?.setGarageShowcase(false, 0, 0.24);
 
     if (onlineClientRef.current) {
-      onlineClientRef.current.send({ type: 'matchmaking:leave' });
-      if (onlineRoom) {
-        onlineClientRef.current.send({ type: 'room:leave' });
+      onlineClientRef.current.sendIfConnected({ type: 'matchmaking:leave' });
+      if (onlineRoomRef.current) {
+        onlineClientRef.current.sendIfConnected({ type: 'room:leave' });
       }
     }
     setIsSearchingMatch(false);
@@ -712,7 +733,9 @@ export default function App() {
     controller.applyPlayerCustomization(curProfile);
     controller.setCameraShakeEnabled(curSettings.cameraShake);
     controller.setCameraView(curSettings.cameraView);
+    controller.setDisplayQuality(curSettings.resolutionMode, curSettings.graphicsQuality);
     sceneRef.current = controller;
+    setRenderInfo(controller.getRenderInfo());
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
@@ -737,14 +760,15 @@ export default function App() {
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         controller.resize(entry.contentRect.width, entry.contentRect.height);
-        controller.syncFromState(gameStateRef.current, 0.001, 0);
-        controller.renderFrame();
+        controller.syncFromState(gameStateRef.current, 0.001, elapsedTotalSecRef.current);
+        controller.renderFrame(true);
+        setRenderInfo(controller.getRenderInfo());
       }
     });
     resizeObserver.observe(container);
 
     controller.syncFromState(gameStateRef.current, 0.016, 0);
-    controller.renderFrame();
+    controller.renderFrame(true);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -840,6 +864,8 @@ export default function App() {
     let lastTimeMs = performance.now();
     let elapsedTotalSec = 0;
     let lastTelemetrySentMs = 0;
+    let physicsAccumulator = 0;
+    const FIXED_STEP = 1 / 60;
 
     const tick = () => {
       if (disposed) return;
@@ -847,15 +873,19 @@ export default function App() {
       const nowMs = performance.now();
       const rawDt = (nowMs - lastTimeMs) / 1000;
       lastTimeMs = nowMs;
-      const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
-      elapsedTotalSec += dt;
+      const clampedRawDt = Math.min(Math.max(rawDt, 0.001), 0.1);
+      const dt = Math.min(clampedRawDt, 0.05);
+      elapsedTotalSec += clampedRawDt;
+      elapsedTotalSecRef.current = elapsedTotalSec;
 
       const state = gameStateRef.current;
       const activeSettings = settingsRef.current;
 
       if (state.phase === 'loading') {
+        physicsAccumulator = 0;
         stepTitleCruise(state, dt);
       } else if (state.phase === 'title') {
+        physicsAccumulator = 0;
         if (activeHubTabRef.current !== 'garage') {
           stepTitleCruise(state, dt);
         }
@@ -875,15 +905,46 @@ export default function App() {
             ? touchRunRef.current || keys.has('ArrowUp') || keys.has('KeyW')
             : true;
 
-        stepRaceSimulation(state, dt, {
-          steerAxis: combinedSteer,
-          sliderTargetNormalized: sliderTargetRef.current,
-          runHeld,
-          boostHeld: boost,
-          brakeHeld: brake,
-          dropSpikeJustPressed,
-          steerSensitivity: getSensitivityMultiplier(activeSettings.steeringSensitivity),
-        });
+        const steerSensitivity = getSensitivityMultiplier(activeSettings.steeringSensitivity);
+        physicsAccumulator = Math.min(physicsAccumulator + clampedRawDt, FIXED_STEP * 4);
+        const collectedEvents: typeof state.events = [];
+        let stepped = false;
+        let spikePending = dropSpikeJustPressed;
+
+        while (physicsAccumulator >= FIXED_STEP && state.phase === 'playing') {
+          stepRaceSimulation(state, FIXED_STEP, {
+            steerAxis: combinedSteer,
+            sliderTargetNormalized: sliderTargetRef.current,
+            runHeld,
+            boostHeld: boost,
+            brakeHeld: brake,
+            dropSpikeJustPressed: spikePending,
+            steerSensitivity,
+          });
+          spikePending = false;
+          stepped = true;
+          physicsAccumulator -= FIXED_STEP;
+          if (state.events.length > 0) {
+            for (const ev of state.events) collectedEvents.push(ev);
+          }
+        }
+
+        if (!stepped && state.phase === 'playing') {
+          // Ensure simulation stays responsive on ultra-high-refresh (>120Hz) screens
+          stepRaceSimulation(state, 0.0001, {
+            steerAxis: combinedSteer,
+            sliderTargetNormalized: sliderTargetRef.current,
+            runHeld,
+            boostHeld: boost,
+            brakeHeld: brake,
+            dropSpikeJustPressed: spikePending,
+            steerSensitivity,
+          });
+          if (state.events.length > 0) {
+            for (const ev of state.events) collectedEvents.push(ev);
+          }
+        }
+        state.events = collectedEvents;
 
         for (const ev of state.events) {
           if (ev.type === 'spark') sound.playSpark();
@@ -899,7 +960,7 @@ export default function App() {
           else if (ev.type === 'spike_drop') {
             sound.playSpikeDrop();
             if (state.mode === 'online' && onlineClientRef.current) {
-              onlineClientRef.current.send({
+              onlineClientRef.current.sendIfConnected({
                 type: 'race:spike_drop',
                 s: ev.s,
                 laneX: ev.laneX,
@@ -908,7 +969,7 @@ export default function App() {
           } else if (ev.type === 'spike_hit_remote') {
             sound.playSpikeHit();
             if (state.mode === 'online' && onlineClientRef.current && ev.targetId) {
-              onlineClientRef.current.send({
+              onlineClientRef.current.sendIfConnected({
                 type: 'race:spike_hit',
                 targetPlayerId: ev.targetId,
               });
@@ -925,7 +986,7 @@ export default function App() {
         const player = state.racers[state.playerIndex];
         if (state.mode === 'online' && onlineClientRef.current && nowMs - lastTelemetrySentMs >= 50) {
           lastTelemetrySentMs = nowMs;
-          onlineClientRef.current.send({
+          onlineClientRef.current.sendIfConnected({
             type: 'race:telemetry',
             s: player.s,
             laneX: player.laneX,
@@ -1081,6 +1142,8 @@ export default function App() {
           setFinishSnapshot(snap);
           syncBodyState('gameover');
         }
+      } else {
+        physicsAccumulator = 0;
       }
 
       const player = state.racers[state.playerIndex];
@@ -1194,7 +1257,7 @@ export default function App() {
               setShowOnlineHub(true);
             }}
             onCloseOnline={() => {
-              onlineClientRef.current?.send({ type: 'matchmaking:leave' });
+              onlineClientRef.current?.sendIfConnected({ type: 'matchmaking:leave' });
               setIsSearchingMatch(false);
               setOnlineError(null);
               setShowOnlineHub(false);
@@ -1219,7 +1282,7 @@ export default function App() {
               });
             }}
             onLeaveOnlineRoom={() => {
-              onlineClientRef.current?.send({ type: 'room:leave' });
+              onlineClientRef.current?.sendIfConnected({ type: 'room:leave' });
               setOnlineRoom(null);
               setOnlineError(null);
             }}
@@ -1252,7 +1315,7 @@ export default function App() {
               });
             }}
             onCancelMatchmaking={() => {
-              onlineClientRef.current?.send({ type: 'matchmaking:leave' });
+              onlineClientRef.current?.sendIfConnected({ type: 'matchmaking:leave' });
               setIsSearchingMatch(false);
             }}
             onClearOnlineError={() => setOnlineError(null)}
@@ -1364,6 +1427,7 @@ export default function App() {
         <SettingsModal
           open={settingsOpen}
           settings={settings}
+          renderInfo={renderInfo}
           onChange={applySettings}
           onClose={() => setSettingsOpen(false)}
         />

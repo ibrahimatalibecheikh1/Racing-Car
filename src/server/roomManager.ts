@@ -120,7 +120,7 @@ export class RoomManager {
 
   private getStartGridPos(slotIndex: number): { s: number; laneX: number } {
     // First 5 racers share the exact starting line s=22; additional racers (unlimited lobby) stagger cleanly behind
-    const laneSlots = [-4.2, -2.1, 0.0, 2.1, 4.2];
+    const laneSlots = [-5.4, -2.7, 0.0, 2.7, 5.4];
     const row = Math.floor(slotIndex / laneSlots.length);
     return {
       s: Math.max(4, 22 - row * 6.5),
@@ -502,10 +502,10 @@ export class RoomManager {
     const room = this.getRoomForClient(clientId);
     if (!room || room.phase !== 'racing') return undefined;
     const player = room.players.find((p) => p.id === clientId);
-    if (!player) return undefined;
+    if (!player || player.forfeited || !player.connected) return undefined;
 
     player.s = clampFinite(telemetry.s, 0, 40_000, player.s);
-    player.laneX = clampFinite(telemetry.laneX, -6.5, 6.5, player.laneX);
+    player.laneX = clampFinite(telemetry.laneX, -8.2, 8.2, player.laneX);
     player.speedMps = clampFinite(telemetry.speedMps, 0, 140, player.speedMps);
     player.steerAngle = clampFinite(telemetry.steerAngle, -0.6, 0.6, 0);
     player.bodyRoll = clampFinite(telemetry.bodyRoll, -0.5, 0.5, 0);

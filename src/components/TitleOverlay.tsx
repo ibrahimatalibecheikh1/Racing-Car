@@ -475,7 +475,7 @@ export function TitleOverlay({
 
       {/* Bottom Dock: Choice Grid + Action Bar OR Garage 360° */}
       <div className="relative z-10 flex flex-col gap-2 pointer-events-auto">
-        {!isChoiceHub && activeHubTab !== 'garage' && (
+        {!isChoiceHub && activeHubTab !== 'garage' && !showOnline && (
           <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0a1222]/94 border border-white/15">
             <button
               type="button"

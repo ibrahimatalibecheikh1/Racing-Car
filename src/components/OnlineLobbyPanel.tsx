@@ -85,11 +85,25 @@ export function OnlineLobbyPanel({
 
   const handleCopyCode = async () => {
     if (!room) return;
+    let ok = false;
     try {
       await navigator.clipboard.writeText(room.code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      ok = true;
     } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = room.code;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     }
@@ -106,7 +120,7 @@ export function OnlineLobbyPanel({
   return (
     <div
       data-testid="online-lobby-panel"
-      className="p-2 rounded-2xl bg-[#081020]/96 border border-cyan-400/45 flex flex-col gap-1.5 shadow-2xl animate-panel-rise max-h-[295px] sm:max-h-[312px] overflow-y-auto"
+      className="p-2 rounded-2xl bg-[#081020]/96 border border-cyan-400/45 flex flex-col gap-1.5 shadow-2xl animate-panel-rise max-h-[322px] sm:max-h-[332px] overflow-y-auto"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
@@ -512,7 +526,7 @@ export function OnlineLobbyPanel({
                 data-testid="room-player-count"
                 className="text-[10px] font-black text-cyan-300 tabular-nums"
               >
-                {room.players.length} joueurs · Illimité (∞)
+                {room.players.length} {room.players.length > 1 ? 'joueurs' : 'joueur'} · Illimité (∞)
               </span>
             </div>
 

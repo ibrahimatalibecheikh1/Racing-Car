@@ -1,24 +1,28 @@
 import { useEffect, useState } from 'react';
-import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, ChevronLeft, ChevronRight, CircleDot, MoveHorizontal } from 'lucide-react';
+import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, ChevronLeft, ChevronRight, CircleDot, MoveHorizontal, Monitor, Smartphone, Sparkles } from 'lucide-react';
 import {
   CAR_COLOR_PRESETS,
   DEFAULT_SETTINGS,
   type CameraView,
   type ControlMode,
   type GameSettings,
+  type GraphicsQuality,
+  type ResolutionMode,
   type SoundtrackMood,
   type SpeedUnit,
   type SteeringSensitivity,
 } from '../game/settings';
+import type { DisplayRenderInfo } from '../game/skywayScene';
 
 interface SettingsModalProps {
   open: boolean;
   settings: GameSettings;
+  renderInfo?: DisplayRenderInfo | null;
   onChange: (next: GameSettings) => void;
   onClose: () => void;
 }
 
-type SettingsTab = 'audio' | 'drive' | 'style';
+type SettingsTab = 'audio' | 'drive' | 'display' | 'style';
 
 const MOOD_OPTIONS: Array<{ id: SoundtrackMood; label: string; bpm: string }> = [
   { id: 'synthwave', label: 'Synthwave', bpm: '124 BPM' },
@@ -32,9 +36,30 @@ const SENSITIVITY_OPTIONS: Array<{ id: SteeringSensitivity; label: string }> = [
   { id: 'high', label: 'Sportive' },
 ];
 
+const RESOLUTION_OPTIONS: Array<{ id: ResolutionMode; label: string; hint: string }> = [
+  { id: 'auto', label: 'Auto', hint: 'Selon tél.' },
+  { id: 'low', label: 'Éco', hint: '540p' },
+  { id: 'medium', label: 'HD', hint: '720p' },
+  { id: 'high', label: 'Full HD', hint: '1080p' },
+  { id: 'ultra', label: 'Natif', hint: 'Max' },
+];
+
+const GRAPHICS_OPTIONS: Array<{ id: GraphicsQuality; label: string; hint: string }> = [
+  { id: 'auto', label: 'Auto', hint: 'Adaptatif' },
+  { id: 'low', label: 'Fluide', hint: 'Max FPS' },
+  { id: 'medium', label: 'Équilibré', hint: 'Recommandé' },
+  { id: 'high', label: 'Élevé', hint: 'Ombres +' },
+];
+
+const TIER_LABEL_FR: Record<'low' | 'medium' | 'high', string> = {
+  low: 'Fluide',
+  medium: 'Équilibré',
+  high: 'Élevé',
+};
+
 const EQ_BARS = [0.6, 0.95, 0.72, 1.0, 0.65, 0.88, 0.52];
 
-export function SettingsModal({ open, settings, onChange, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, settings, renderInfo, onChange, onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('audio');
 
   useEffect(() => {
@@ -71,19 +96,19 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
         className="animate-modal-in w-full max-w-[540px] max-h-full rounded-2xl border border-cyan-400/35 bg-[#0b1222] text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
       >
         {/* Motorsport Header with Accent Bar */}
-        <div className="relative overflow-hidden px-4 pt-3 pb-2.5 border-b border-white/10 bg-[#101a30] shrink-0">
+        <div className="relative overflow-hidden px-3.5 pt-2.5 pb-2 border-b border-white/10 bg-[#101a30] shrink-0">
           <div className="absolute top-0 inset-x-0 h-[3px] bg-gradient-to-r from-[#dc1e3a] via-amber-400 to-cyan-400" />
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
-                <SlidersHorizontal className="w-4 h-4" />
+              <div className="w-6 h-6 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
+                <SlidersHorizontal className="w-3.5 h-3.5" />
               </div>
-              <div>
+              <div className="flex items-baseline gap-2">
                 <h2 id="settings-modal-title" className="text-sm font-black italic uppercase tracking-wider text-white">
                   Paramètres
                 </h2>
-                <p className="text-[10px] font-medium text-slate-400">
-                  Audio, conduite et carrosserie
+                <p className="hidden sm:block text-[9.5px] font-medium text-slate-400">
+                  Audio, conduite, affichage &amp; style
                 </p>
               </div>
             </div>
@@ -91,18 +116,19 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
               type="button"
               onClick={onClose}
               aria-label="Fermer les paramètres"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-transform active:scale-90 cursor-pointer"
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-transform active:scale-90 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Animated Tab Bar */}
-          <div className="mt-3 grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#080d19] border border-white/10">
+          <div className="mt-2 grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-[#080d19] border border-white/10">
             {(
               [
                 { id: 'audio', label: 'Audio', Icon: Music },
                 { id: 'drive', label: 'Conduite', Icon: Gauge },
+                { id: 'display', label: 'Affichage', Icon: Monitor },
                 { id: 'style', label: 'Style', Icon: Paintbrush },
               ] as const
             ).map(({ id, label, Icon }) => {
@@ -127,7 +153,7 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
         </div>
 
         {/* Tab Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 text-xs">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 text-xs">
           {activeTab === 'audio' && (
             <div key="audio" className="animate-panel-rise space-y-4">
               {/* Live Animated Sound Equalizer */}
@@ -397,6 +423,112 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
             </div>
           )}
 
+          {activeTab === 'display' && (
+            <div key="display" className="animate-panel-rise space-y-2">
+              {/* Detected Phone Screen & Live Active Render Resolution */}
+              <div className="px-2.5 py-1.5 rounded-lg bg-[#111a2e] border border-cyan-400/25 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-6 h-6 rounded-md bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shrink-0">
+                    <Smartphone className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-extrabold text-white truncate">
+                      {renderInfo
+                        ? `Écran ${renderInfo.cssWidth}×${renderInfo.cssHeight} · Rendu ${renderInfo.renderWidth}×${renderInfo.renderHeight}`
+                        : 'Résolution adaptée à votre écran'}
+                    </div>
+                    <div className="text-[9px] text-cyan-200/80 tabular-nums leading-tight">
+                      {renderInfo
+                        ? `Ratio ${renderInfo.pixelRatio}× (écran ${renderInfo.devicePixelRatio}×) · Mode ${TIER_LABEL_FR[renderInfo.effectiveTier]}`
+                        : 'Détection automatique active'}
+                    </div>
+                  </div>
+                </div>
+                <span className="shrink-0 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[8.5px] font-black uppercase tracking-wider text-emerald-300">
+                  {settings.graphicsQuality === 'auto' && settings.resolutionMode === 'auto'
+                    ? 'Auto'
+                    : 'Manuel'}
+                </span>
+              </div>
+
+              {/* Resolution Selector */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10.5px] font-semibold text-slate-300">
+                    Résolution de l’écran
+                  </span>
+                  <span className="text-[9px] text-slate-400">
+                    Adaptée au téléphone
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {RESOLUTION_OPTIONS.map((opt) => {
+                    const active = settings.resolutionMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`settings-res-${opt.id}`}
+                        onClick={() => update({ resolutionMode: opt.id })}
+                        className={`py-1.5 px-1 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
+                          active
+                            ? 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_12px_rgba(6,182,212,0.3)]'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="text-[10px] font-black leading-tight whitespace-nowrap">
+                          {opt.label}
+                        </span>
+                        <span className="text-[8.5px] text-slate-400 leading-tight whitespace-nowrap">
+                          {opt.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Graphics Quality Selector */}
+              <div>
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Sparkles className="w-3 h-3 text-amber-300" />
+                  <span className="text-[10.5px] font-semibold text-slate-300">
+                    Qualité graphique
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {GRAPHICS_OPTIONS.map((opt) => {
+                    const active = settings.graphicsQuality === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`settings-gfx-${opt.id}`}
+                        onClick={() => update({ graphicsQuality: opt.id })}
+                        className={`py-1.5 px-1.5 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
+                          active
+                            ? 'border-amber-300 bg-amber-400/20 text-white shadow-[0_0_12px_rgba(251,191,36,0.3)]'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="text-[10.5px] font-black leading-tight whitespace-nowrap">
+                          {opt.label}
+                        </span>
+                        <span className="text-[8.5px] text-slate-400 leading-tight whitespace-nowrap">
+                          {opt.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <p className="text-[9.5px] text-slate-400 leading-snug text-center">
+                <strong className="text-cyan-300">Auto</strong> adapte automatiquement la résolution et les graphismes à votre téléphone.
+              </p>
+            </div>
+          )}
+
           {activeTab === 'style' && (
             <div key="style" className="animate-panel-rise space-y-4">
               <div>
@@ -436,7 +568,7 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
         </div>
 
         {/* Pinned Footer Controls */}
-        <div className="flex items-center gap-2 px-4 py-2.5 border-t border-white/10 bg-[#101a30] shrink-0">
+        <div className="flex items-center gap-2 px-3.5 py-2 border-t border-white/10 bg-[#101a30] shrink-0">
           <button
             type="button"
             onClick={() => onChange({ ...DEFAULT_SETTINGS })}

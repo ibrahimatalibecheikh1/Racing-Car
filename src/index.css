@@ -24,21 +24,26 @@
   }
 }
 
-/* Isolate WebGL canvas from DOM buttons on iPhone iOS Safari */
+/* Safe WebGL/DOM stacking for iPhone iOS Safari (avoids nested translate3d/isolation clipping) */
 .ios-webgl-layer {
   z-index: 0;
-  isolation: isolate;
-  -webkit-transform: translate3d(0, 0, 0);
-  transform: translate3d(0, 0, 0);
+  pointer-events: none;
+}
+
+.ios-webgl-layer canvas {
+  display: block;
+  position: relative;
+  z-index: 0;
 }
 
 .ios-ui-layer {
-  z-index: 20;
-  isolation: isolate;
-  -webkit-transform: translate3d(0, 0, 0);
-  transform: translate3d(0, 0, 0);
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
+  z-index: 30;
+}
+
+.ios-touch-dock {
+  z-index: 40;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 .hud-skew-left {
@@ -152,10 +157,14 @@
 }
 
 .btn-steer-solid {
-  background-color: rgba(15, 23, 42, 0.82);
-  border: 2px solid rgba(125, 211, 252, 0.65);
+  background-color: rgba(15, 23, 42, 0.9);
+  border: 2px solid rgba(125, 211, 252, 0.78);
   color: #f8fafc;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 .btn-steer-solid:active {
@@ -170,6 +179,10 @@
   border: 2px solid #fecaca;
   color: #ffffff;
   box-shadow: 0 4px 16px rgba(220, 38, 38, 0.55);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 .btn-spike-solid:disabled {
@@ -200,6 +213,10 @@
   color: #020617;
   border: 2px solid #cffafe;
   box-shadow: 0 6px 18px rgba(6, 182, 212, 0.45);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 .btn-nitro-solid-active {
@@ -208,6 +225,10 @@
   color: #020617;
   border: 2px solid #ffffff;
   box-shadow: 0 0 24px rgba(139, 92, 246, 0.9);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 .btn-accel-solid {
@@ -216,6 +237,10 @@
   color: #020617;
   border: 2px solid #a7f3d0;
   box-shadow: 0 6px 20px rgba(16, 185, 129, 0.52);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 .btn-accel-solid-active {
@@ -224,6 +249,10 @@
   color: #020617;
   border: 2px solid #ffffff;
   box-shadow: 0 0 24px rgba(52, 211, 153, 0.95);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 
 @keyframes fadeIn {
@@ -239,8 +268,8 @@
 
 @keyframes modalSlideIn {
   from {
-    opacity: 0;
-    transform: translateY(18px) scale(0.96);
+    opacity: 0.96;
+    transform: translateY(10px) scale(0.98);
   }
   to {
     opacity: 1;

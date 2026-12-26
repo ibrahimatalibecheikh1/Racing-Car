@@ -96,20 +96,28 @@ export class OnlineRaceClient {
       this.ws = null;
     }
     this.connected = false;
+    this.clientId = null;
     this.pendingQueue = [];
     this.emitStatus(false);
   }
 
   public send(msg: ClientToServerMessage): void {
     if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+      if (this.pendingQueue.length >= 16) this.pendingQueue.shift();
       this.pendingQueue.push(msg);
       this.connect();
       return;
     }
     if (this.ws.readyState === WebSocket.CONNECTING) {
+      if (this.pendingQueue.length >= 16) this.pendingQueue.shift();
       this.pendingQueue.push(msg);
       return;
     }
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  public sendIfConnected(msg: ClientToServerMessage): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify(msg));
   }
 

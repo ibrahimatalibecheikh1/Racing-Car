@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pause,
   Volume2,
@@ -92,6 +92,21 @@ export function RaceHud({
   const sliderDraggingRef = useRef(false);
   const joystickDraggingRef = useRef(false);
 
+  useEffect(() => {
+    leftActiveRef.current = false;
+    rightActiveRef.current = false;
+    wheelDraggingRef.current = false;
+    sliderDraggingRef.current = false;
+    joystickDraggingRef.current = false;
+    setLeftHeld(false);
+    setRightHeld(false);
+    setNitroPressed(false);
+    setRunPressed(false);
+    setWheelAngle(0);
+    setSliderPos(0);
+    setJoystickPos({ x: 0, y: 0 });
+  }, [mode, controlMode]);
+
   const syncAxis = () => {
     const axis = (rightActiveRef.current ? 1 : 0) - (leftActiveRef.current ? 1 : 0);
     onSteerChange(axis);
@@ -148,10 +163,18 @@ export function RaceHud({
     onSteerChange(0);
   };
 
+  const safeCapture = (el: HTMLElement, pointerId: number) => {
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // iOS Safari may throw on rapid multi-touch pointer capture
+    }
+  };
+
   return (
-    <div className="ios-ui-layer absolute inset-0 z-20 flex flex-col justify-between pointer-events-none select-none">
+    <div className="absolute inset-0 z-30 pointer-events-none select-none">
       {/* Compact 16:9 Landscape Top Telemetry Bar */}
-      <div className="safe-top-bar pb-1 flex items-start justify-between gap-2">
+      <div className="absolute inset-x-0 top-0 z-30 safe-top-bar pb-1 flex items-start justify-between gap-2">
         {/* Top-Left: Position + Track Progress */}
         <div className="flex items-center gap-2">
           <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-3 py-1 shadow-lg flex items-baseline gap-1.5">
@@ -341,7 +364,7 @@ export function RaceHud({
       </div>
 
       {/* Center Countdown & Active Event Cues */}
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="absolute inset-x-0 top-12 z-20 flex flex-col items-center gap-1.5 pointer-events-none">
         <div
           ref={(el) => {
             hudRefs.current.countdownOverlay = el;
@@ -412,51 +435,87 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Bottom Side Controls ("en Côte"): Left (< > / Volant / Glisser) | Right (Pointe + Nitro + Accélérer) */}
-      <div className="px-3.5 pb-3 safe-bottom-dock flex items-end justify-between gap-3">
-        {/* LEFT SIDE: Online Joystick OR Solo Steering Controls */}
-        <div className="pointer-events-auto flex items-center gap-2 touch-none">
+      {/* Bottom Side Controls ("en Côte"): pinned absolutely for rock-solid iOS Safari visibility */}
+      <div className="ios-touch-dock absolute inset-x-0 bottom-0 px-3.5 pb-2.5 safe-bottom-dock flex items-end justify-between gap-3 pointer-events-none">
+        {/* LEFT SIDE: Online Joystick + Nitro OR Solo Steering Controls */}
+        <div className="pointer-events-auto flex items-end gap-2 touch-none">
           {mode === 'online' ? (
-            <div
-              data-testid="online-joystick"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                joystickDraggingRef.current = true;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                updateJoystickFromEvent(e);
-              }}
-              onPointerMove={(e) => {
-                if (joystickDraggingRef.current) updateJoystickFromEvent(e);
-              }}
-              onPointerUp={resetJoystick}
-              onPointerCancel={resetJoystick}
-              onLostPointerCapture={resetJoystick}
-              aria-label="Joystick de déplacement"
-              className="relative w-24 h-24 rounded-full border-2 border-cyan-300/75 bg-[#091224]/82 shadow-[0_6px_22px_rgba(0,0,0,0.55)] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
-            >
-              <div className="absolute inset-2.5 rounded-full border border-white/15 pointer-events-none" />
-              <div className="absolute left-2 top-1/2 -translate-y-1/2 text-cyan-300/55 pointer-events-none">
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </div>
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 text-cyan-300/55 pointer-events-none">
-                <ChevronRight className="w-3.5 h-3.5" />
-              </div>
+            <>
               <div
-                className="w-11 h-11 rounded-full border-2 border-white shadow-[0_0_16px_rgba(34,211,238,0.65)] flex items-center justify-center pointer-events-none transition-none"
-                style={{
-                  backgroundColor: Math.abs(joystickPos.x) > 0.15 ? '#22d3ee' : '#0ea5e9',
-                  transform: `translate3d(${joystickPos.x * 24}px, ${joystickPos.y * 14}px, 0)`,
+                data-testid="online-joystick"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  joystickDraggingRef.current = true;
+                  safeCapture(e.currentTarget, e.pointerId);
+                  updateJoystickFromEvent(e);
                 }}
+                onPointerMove={(e) => {
+                  if (joystickDraggingRef.current) updateJoystickFromEvent(e);
+                }}
+                onPointerUp={resetJoystick}
+                onPointerCancel={resetJoystick}
+                onLostPointerCapture={resetJoystick}
+                aria-label="Joystick de déplacement"
+                className="relative w-24 h-24 rounded-full border-2 border-cyan-300/85 bg-[#091224]/88 shadow-[0_6px_22px_rgba(0,0,0,0.55)] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none shrink-0"
               >
-                <div className="w-3.5 h-3.5 rounded-full bg-white/90" />
+                <div className="absolute inset-2.5 rounded-full border border-white/15 pointer-events-none" />
+                <div className="absolute left-2 top-1/2 -translate-y-1/2 text-cyan-300/65 pointer-events-none">
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </div>
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 text-cyan-300/65 pointer-events-none">
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </div>
+                <div
+                  className="w-11 h-11 rounded-full border-2 border-white shadow-[0_0_16px_rgba(34,211,238,0.65)] flex items-center justify-center pointer-events-none transition-none"
+                  style={{
+                    backgroundColor: Math.abs(joystickPos.x) > 0.15 ? '#22d3ee' : '#0ea5e9',
+                    transform: `translate3d(${joystickPos.x * 24}px, ${joystickPos.y * 14}px, 0)`,
+                  }}
+                >
+                  <div className="w-3.5 h-3.5 rounded-full bg-white/90" />
+                </div>
               </div>
-            </div>
+
+              {/* Online Nitro Button (Left side beside joystick) */}
+              <button
+                type="button"
+                data-testid="nitro-btn"
+                tabIndex={-1}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  safeCapture(e.currentTarget, e.pointerId);
+                  setNitroPressed(true);
+                  onBoostChange(true);
+                }}
+                onPointerUp={() => {
+                  setNitroPressed(false);
+                  onBoostChange(false);
+                }}
+                onPointerCancel={() => {
+                  setNitroPressed(false);
+                  onBoostChange(false);
+                }}
+                onLostPointerCapture={() => {
+                  setNitroPressed(false);
+                  onBoostChange(false);
+                }}
+                aria-label="Activer le Nitro"
+                className={`px-4 h-14 rounded-2xl font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 transition-transform cursor-pointer shrink-0 touch-none ${
+                  nitroPressed
+                    ? 'btn-nitro-solid-active scale-95'
+                    : 'btn-nitro-solid'
+                }`}
+              >
+                <Flame className="w-5 h-5 fill-current shrink-0" />
+                <span>NITRO</span>
+              </button>
+            </>
           ) : controlMode === 'wheel' ? (
             <div
               data-testid="wheel-steer-control"
               onPointerDown={(e) => {
                 wheelDraggingRef.current = true;
-                e.currentTarget.setPointerCapture(e.pointerId);
+                safeCapture(e.currentTarget, e.pointerId);
                 updateWheelFromEvent(e);
               }}
               onPointerMove={(e) => {
@@ -473,10 +532,10 @@ export function RaceHud({
                 onSteerChange(0);
               }}
               aria-label="Volant tactile"
-              className="w-24 h-24 rounded-full border-4 border-cyan-300/75 bg-[#0a1222]/75 shadow-xl flex items-center justify-center cursor-grab active:cursor-grabbing"
+              className="w-24 h-24 rounded-full border-4 border-cyan-300/80 bg-[#0a1222]/85 shadow-xl flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
               style={{ transform: `rotate(${wheelAngle}deg)` }}
             >
-              <div className="w-full h-2.5 bg-cyan-300/60 rounded-full flex items-center justify-center">
+              <div className="w-full h-2.5 bg-cyan-300/65 rounded-full flex items-center justify-center">
                 <div className="w-6 h-6 rounded-full bg-amber-400 border-2 border-white shadow" />
               </div>
             </div>
@@ -485,7 +544,7 @@ export function RaceHud({
               data-testid="slider-steer-control"
               onPointerDown={(e) => {
                 sliderDraggingRef.current = true;
-                e.currentTarget.setPointerCapture(e.pointerId);
+                safeCapture(e.currentTarget, e.pointerId);
                 updateSliderFromEvent(e);
               }}
               onPointerMove={(e) => {
@@ -502,7 +561,7 @@ export function RaceHud({
                 onSliderInput(null);
               }}
               aria-label="Barre de direction"
-              className="relative w-36 h-12 rounded-full bg-[#0a1222]/80 border-2 border-cyan-300/65 flex items-center px-2 cursor-ew-resize"
+              className="relative w-36 h-12 rounded-full bg-[#0a1222]/88 border-2 border-cyan-300/75 flex items-center px-2 cursor-ew-resize touch-none"
             >
               <div className="w-full h-1 rounded-full bg-white/25" />
               <div
@@ -521,14 +580,14 @@ export function RaceHud({
                 tabIndex={-1}
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  e.currentTarget.setPointerCapture(e.pointerId);
+                  safeCapture(e.currentTarget, e.pointerId);
                   handleLeft(true);
                 }}
                 onPointerUp={() => handleLeft(false)}
                 onPointerCancel={() => handleLeft(false)}
-                onPointerLeave={() => handleLeft(false)}
+                onLostPointerCapture={() => handleLeft(false)}
                 aria-label="Tourner à gauche"
-                className={`btn-steer-solid w-16 h-14 rounded-2xl flex items-center justify-center transition-transform cursor-pointer ${
+                className={`btn-steer-solid w-16 h-14 rounded-2xl flex items-center justify-center transition-transform cursor-pointer touch-none ${
                   leftHeld ? 'scale-95 bg-cyan-400 text-slate-950' : ''
                 }`}
               >
@@ -540,12 +599,12 @@ export function RaceHud({
                 tabIndex={-1}
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  e.currentTarget.setPointerCapture(e.pointerId);
+                  safeCapture(e.currentTarget, e.pointerId);
                   handleRight(true);
                 }}
                 onPointerUp={() => handleRight(false)}
                 onPointerCancel={() => handleRight(false)}
-                onPointerLeave={() => handleRight(false)}
+                onLostPointerCapture={() => handleRight(false)}
                 aria-label="Tourner à droite"
                 className={`btn-steer-solid w-16 h-14 rounded-2xl flex items-center justify-center transition-transform cursor-pointer ${
                   rightHeld ? 'scale-95 bg-cyan-400 text-slate-950' : ''
@@ -587,39 +646,41 @@ export function RaceHud({
             </span>
           </button>
 
-          {/* Nitro Button */}
-          <button
-            type="button"
-            data-testid="nitro-btn"
-            tabIndex={-1}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setNitroPressed(true);
-              onBoostChange(true);
-            }}
-            onPointerUp={() => {
-              setNitroPressed(false);
-              onBoostChange(false);
-            }}
-            onPointerCancel={() => {
-              setNitroPressed(false);
-              onBoostChange(false);
-            }}
-            onPointerLeave={() => {
-              setNitroPressed(false);
-              onBoostChange(false);
-            }}
-            aria-label="Activer le Nitro"
-            className={`px-4 h-14 rounded-2xl font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 transition-transform cursor-pointer shrink-0 ${
-              nitroPressed
-                ? 'btn-nitro-solid-active scale-95'
-                : 'btn-nitro-solid'
-            }`}
-          >
-            <Flame className="w-5 h-5 fill-current shrink-0" />
-            <span>NITRO</span>
-          </button>
+          {/* Nitro Button (Right side in solo/timetrial only — moved left in online) */}
+          {mode !== 'online' && (
+            <button
+              type="button"
+              data-testid="nitro-btn"
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                safeCapture(e.currentTarget, e.pointerId);
+                setNitroPressed(true);
+                onBoostChange(true);
+              }}
+              onPointerUp={() => {
+                setNitroPressed(false);
+                onBoostChange(false);
+              }}
+              onPointerCancel={() => {
+                setNitroPressed(false);
+                onBoostChange(false);
+              }}
+              onLostPointerCapture={() => {
+                setNitroPressed(false);
+                onBoostChange(false);
+              }}
+              aria-label="Activer le Nitro"
+              className={`px-4 h-14 rounded-2xl font-black italic text-xs tracking-wider uppercase flex items-center gap-1.5 transition-transform cursor-pointer shrink-0 touch-none ${
+                nitroPressed
+                  ? 'btn-nitro-solid-active scale-95'
+                  : 'btn-nitro-solid'
+              }`}
+            >
+              <Flame className="w-5 h-5 fill-current shrink-0" />
+              <span>NITRO</span>
+            </button>
+          )}
 
           {/* Online Hold-to-Accelerate Button ("Accélérer") — car stays stopped until held */}
           {mode === 'online' && (
@@ -629,7 +690,7 @@ export function RaceHud({
               tabIndex={-1}
               onPointerDown={(e) => {
                 e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                safeCapture(e.currentTarget, e.pointerId);
                 setRunPressed(true);
                 onRunChange?.(true);
               }}

@@ -2,6 +2,7 @@ import {
   ALLOWED_ROOM_DURATIONS,
   MAX_ROOM_PLAYERS,
   MIN_START_PLAYERS,
+  ONLINE_FINISH_LINE_S,
   type OnlinePlayerAppearance,
   type OnlinePlayerSummary,
   type OnlineStandingEntry,
@@ -33,6 +34,7 @@ export interface InternalPlayerRecord {
   bombsHit: number;
   connected: boolean;
   forfeited?: boolean;
+  finishedAtMs?: number | null;
 }
 
 export interface InternalRoom {
@@ -131,6 +133,10 @@ export class RoomManager {
   public toRoomPayload(room: InternalRoom, nowMs: number = Date.now()): RoomStatePayload {
     const raceDurationMs = room.durationMinutes * 60_000;
     const countdownMs = room.phase === 'racing' ? Math.max(0, room.raceStartAtMs - nowMs) : 0;
+    const elapsedMs =
+      room.phase === 'racing' || room.phase === 'finished'
+        ? Math.max(0, Math.min(nowMs, room.phase === 'finished' ? Math.max(room.raceEndAtMs, room.raceStartAtMs) : nowMs) - room.raceStartAtMs)
+        : 0;
     const remainingMs =
       room.phase === 'racing'
         ? Math.max(0, room.raceEndAtMs - Math.max(nowMs, room.raceStartAtMs))
@@ -157,6 +163,7 @@ export class RoomManager {
       bombsHit: p.bombsHit,
       connected: p.connected,
       forfeited: Boolean(p.forfeited),
+      finishedAtMs: p.finishedAtMs ?? null,
     }));
 
     return {
@@ -170,7 +177,9 @@ export class RoomManager {
       seed: room.seed,
       countdownMs,
       raceDurationMs,
+      elapsedMs,
       remainingMs,
+      finishLineMeters: ONLINE_FINISH_LINE_S,
       players,
     };
   }
@@ -448,6 +457,7 @@ export class RoomManager {
       p.topSpeedKmh = 0;
       p.bombsHit = 0;
       p.forfeited = false;
+      p.finishedAtMs = null;
     });
 
     return { ok: true, room };
@@ -478,6 +488,7 @@ export class RoomManager {
       p.flying = false;
       p.bombsHit = 0;
       p.forfeited = false;
+      p.finishedAtMs = null;
     });
     return { ok: true, room };
   }
@@ -497,8 +508,9 @@ export class RoomManager {
       exploded?: unknown;
       flying?: unknown;
       topSpeedKmh: unknown;
-    }
-  ): InternalRoom | undefined {
+    },
+    nowMs: number = Date.now()
+  ): { room: InternalRoom; justFinished: boolean; standings?: OnlineStandingEntry[] } | undefined {
     const room = this.getRoomForClient(clientId);
     if (!room || room.phase !== 'racing') return undefined;
     const player = room.players.find((p) => p.id === clientId);
@@ -516,7 +528,21 @@ export class RoomManager {
     player.exploded = Boolean(telemetry.exploded);
     player.flying = Boolean(telemetry.flying);
     player.topSpeedKmh = Math.max(player.topSpeedKmh, clampFinite(telemetry.topSpeedKmh, 0, 450, 0));
-    return room;
+
+    if (player.finishedAtMs == null && player.s >= ONLINE_FINISH_LINE_S) {
+      player.finishedAtMs = Math.max(room.raceStartAtMs, nowMs);
+    }
+
+    const activePlayers = room.players.filter((p) => p.connected && !p.forfeited);
+    if (activePlayers.length > 0 && activePlayers.every((p) => p.finishedAtMs != null)) {
+      room.phase = 'finished';
+      room.raceEndAtMs = nowMs;
+      const standings = this.computeStandings(room);
+      room.lastStandings = standings;
+      return { room, justFinished: true, standings };
+    }
+
+    return { room, justFinished: false };
   }
 
   public recordBombHit(attackerId: string, targetPlayerId: string): InternalRoom | undefined {
@@ -581,6 +607,12 @@ export class RoomManager {
       if (Boolean(a.forfeited) !== Boolean(b.forfeited)) {
         return a.forfeited ? 1 : -1;
       }
+      const aFin = a.finishedAtMs != null;
+      const bFin = b.finishedAtMs != null;
+      if (aFin && bFin) {
+        return (a.finishedAtMs as number) - (b.finishedAtMs as number);
+      }
+      if (aFin !== bFin) return aFin ? -1 : 1;
       return b.s - a.s;
     });
     return sorted.map((p, idx) => {
@@ -595,6 +627,8 @@ export class RoomManager {
         : position === 3
         ? { name: 'Pack Bronze Élite', coins: 1800, diamonds: 8 }
         : { name: 'Pack Participation', coins: 750, diamonds: 3 };
+      const finishTimeMs =
+        p.finishedAtMs != null ? Math.max(0, Math.round(p.finishedAtMs - room.raceStartAtMs)) : null;
       return {
         playerId: p.id,
         username: p.appearance.username,
@@ -608,11 +642,12 @@ export class RoomManager {
         rewardCoins: pack.coins,
         rewardDiamonds: pack.diamonds,
         forfeited: isForfeit,
+        finishTimeMs,
       };
     });
   }
 
-  public tickActiveRooms(nowMs: number = Date.now()): Array<{
+  public tickActiveRooms(_nowMs: number = Date.now()): Array<{
     room: InternalRoom;
     justFinished: boolean;
     standings?: OnlineStandingEntry[];
@@ -625,8 +660,12 @@ export class RoomManager {
 
     for (const room of this.rooms.values()) {
       if (room.phase !== 'racing') continue;
-      if (nowMs >= room.raceEndAtMs) {
+      // Online races do NOT end when the countdown timer expires:
+      // racers must cross the finish line (or forfeit).
+      const activePlayers = room.players.filter((p) => p.connected && !p.forfeited);
+      if (activePlayers.length > 0 && activePlayers.every((p) => p.finishedAtMs != null)) {
         room.phase = 'finished';
+        room.raceEndAtMs = _nowMs;
         const standings = this.computeStandings(room);
         room.lastStandings = standings;
         updates.push({ room, justFinished: true, standings });

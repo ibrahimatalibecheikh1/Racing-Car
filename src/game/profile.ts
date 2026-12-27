@@ -1,6 +1,6 @@
 import { DEFAULT_PLAYER_STATS, type PlayerStats } from './trophies';
 
-export type GameMode = 'solo' | 'timetrial' | 'online';
+export type GameMode = 'solo' | 'timetrial' | 'online' | 'drive';
 export type RimStyle = 'chrome' | 'matte' | 'gold' | 'cyan';
 export type UpgradeKey = 'engine' | 'accel' | 'nitro' | 'bombs';
 export type CarBodyStyle = 'coupe' | 'muscle' | 'gt_aero' | 'hyper' | 'prototype';
@@ -438,6 +438,9 @@ export function getStarsForPosition(
   mode: GameMode,
   challengePassed: boolean
 ): number {
+  if (mode === 'drive') {
+    return 0;
+  }
   if (mode === 'timetrial') {
     return challengePassed ? 3 : 0;
   }
@@ -792,7 +795,9 @@ export function computeRaceExpEarned(
   profile: PlayerProfile
 ): number {
   const baseExp =
-    mode === 'online'
+    mode === 'drive'
+      ? 25
+      : mode === 'online'
       ? position === 1
         ? 140
         : position <= 3
@@ -806,7 +811,7 @@ export function computeRaceExpEarned(
       ? 60
       : 30;
 
-  if (mode === 'online') {
+  if (mode === 'online' || mode === 'drive') {
     // Online mode enforces equal cars & perks for fair play
     return baseExp;
   }

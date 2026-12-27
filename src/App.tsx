@@ -3,6 +3,7 @@ import {
   MPS_TO_KMH,
   applyRemoteSpikeStruck,
   createInitialRaceState,
+  finalizeDriveSession,
   finalizeOnlineRaceState,
   formatRaceTime,
   spawnRemoteOnlineSpike,
@@ -42,17 +43,39 @@ import { createSkywayScene, type DisplayRenderInfo, type SkywaySceneController }
 import { DynamicSoundtrackEngine } from './audio/dynamicSoundtrack';
 import { IntroSplash } from './components/IntroSplash';
 import { TitleOverlay, type HubTab } from './components/TitleOverlay';
-import { RaceHud, type HudDomRefs } from './components/RaceHud';
+import { RaceHud, type HudDomRefs, type OnlineChatBubble } from './components/RaceHud';
 import { StatusModal } from './components/StatusModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TrophiesModal } from './components/TrophiesModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { GoogleSaveModal } from './components/GoogleSaveModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnlineRaceClient, profileToAppearance } from './network/onlineClient';
 import {
+  TROPHY_CATALOG,
   evaluatePassiveTrophies,
   evaluateTrophiesAfterRace,
   type TrophySpec,
 } from './game/trophies';
+import {
+  auth,
+  onAuthStateChanged,
+  signInWithGoogle,
+  signOutGoogle,
+  type User,
+} from './firebase/firebase';
+import {
+  fetchCloudLeaderboard,
+  loadProfileFromCloud,
+  saveProfileToCloud,
+} from './firebase/cloudSave';
+import {
+  computeLeaderboardScore,
+  computeOnlinePoints,
+  mergeLeaderboardLists,
+  sanitizeLeaderboardEntry,
+  type LeaderboardEntry,
+} from './shared/leaderboardTypes';
 import type { RoomDurationMinutes, RoomStatePayload } from './shared/multiplayerTypes';
 import { WifiOff, Home } from 'lucide-react';
 
@@ -159,11 +182,23 @@ export default function App() {
   const [finishSnapshot, setFinishSnapshot] = useState<RaceSnapshot | null>(null);
   const [newlyUnlockedTrophies, setNewlyUnlockedTrophies] = useState<TrophySpec[]>([]);
   const [trophiesOpen, setTrophiesOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [cloudSaveOpen, setCloudSaveOpen] = useState(false);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<string | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [lastSyncedLabel, setLastSyncedLabel] = useState<string | null>(null);
+  const [onlineChatMessages, setOnlineChatMessages] = useState<OnlineChatBubble[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(initialSettings);
   const [renderInfo, setRenderInfo] = useState<DisplayRenderInfo | null>(null);
   const elapsedTotalSecRef = useRef(0);
   const [profile, setProfile] = useState<PlayerProfile>(initialProfile);
+  const bestTimeMsRef = useRef<number | null>(initialBest);
+  bestTimeMsRef.current = bestTimeMs;
 
   const onlineClientRef = useRef<OnlineRaceClient | null>(null);
   const [navigatorOnline, setNavigatorOnline] = useState<boolean>(
@@ -181,6 +216,252 @@ export default function App() {
   const [matchmakingWaitingCount, setMatchmakingWaitingCount] = useState(0);
   const showOnlineHubRef = useRef(false);
   showOnlineHubRef.current = showOnlineHub;
+
+  const getLocalLeaderboardId = useCallback((): string => {
+    if (googleUser?.uid) return googleUser.uid;
+    try {
+      const key = 'racing_car_2027_player_id';
+      const existing = localStorage.getItem(key);
+      if (existing) return existing;
+      const created = `pil_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(key, created);
+      return created;
+    } catch {
+      return 'local_player';
+    }
+  }, [googleUser]);
+
+  const buildLocalLeaderboardEntry = useCallback(
+    (p: PlayerProfile, bestMs: number | null): LeaderboardEntry => {
+      const id = getLocalLeaderboardId();
+      const totalStars = getTotalStars(p.levelStars);
+      const onlineWins = p.stats.onlineWins;
+      const onlineRaces = Math.max(onlineWins, p.stats.onlineRaces);
+      const onlinePoints = computeOnlinePoints(onlineWins, onlineRaces);
+      const score = computeLeaderboardScore({
+        trophiesCount: p.unlockedTrophyIds.length,
+        highestLevel: p.highestLevel,
+        driverLevel: p.driverLevel,
+        totalStars,
+        onlineWins,
+        onlineRaces,
+        bestTimeMs: bestMs,
+      });
+      return {
+        id,
+        username: p.username,
+        flagId: p.flagId,
+        trophiesCount: p.unlockedTrophyIds.length,
+        totalTrophies: TROPHY_CATALOG.length,
+        bestTimeMs: bestMs,
+        currentLevel: p.currentLevel,
+        highestLevel: p.highestLevel,
+        driverLevel: p.driverLevel,
+        totalStars,
+        coins: p.coins,
+        onlineWins,
+        onlineRaces,
+        onlinePoints,
+        score,
+        source: googleUser?.uid ? 'cloud' : 'local',
+        updatedAtMs: Date.now(),
+      };
+    },
+    [getLocalLeaderboardId, googleUser]
+  );
+
+  const syncAndLoadLeaderboard = useCallback(
+    async (profileOverride?: PlayerProfile, bestOverride?: number | null) => {
+      setLeaderboardLoading(true);
+      const localEntry = buildLocalLeaderboardEntry(
+        profileOverride ?? profileRef.current,
+        bestOverride !== undefined ? bestOverride : bestTimeMsRef.current
+      );
+      let serverEntries: LeaderboardEntry[] = [];
+      let cloudEntries: LeaderboardEntry[] = [];
+      try {
+        const res = await fetch('/api/leaderboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(localEntry),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { entries?: Partial<LeaderboardEntry>[] };
+          if (Array.isArray(data.entries)) {
+            serverEntries = data.entries
+              .map((item) => sanitizeLeaderboardEntry(item, undefined))
+              .filter((e): e is LeaderboardEntry => e !== null);
+          }
+        }
+      } catch {
+        // Offline or server unavailable
+      }
+      if (navigator.onLine) {
+        cloudEntries = await fetchCloudLeaderboard(50);
+      }
+      const merged = mergeLeaderboardLists(
+        mergeLeaderboardLists(cloudEntries, serverEntries),
+        [localEntry]
+      );
+      setLeaderboardEntries(merged);
+      setLeaderboardLoading(false);
+    },
+    [buildLocalLeaderboardEntry]
+  );
+
+  const syncCloudSaveSilent = useCallback(
+    async (nextProfile: PlayerProfile, nextBest: number | null) => {
+      if (!auth.currentUser?.emailVerified) return;
+      try {
+        const ok = await saveProfileToCloud(nextProfile, nextBest);
+        if (ok) {
+          setLastSyncedLabel(
+            new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+          );
+        }
+      } catch {
+        // Keep local save safe even if cloud sync fails temporarily
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setGoogleUser(user);
+    });
+    return unsub;
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudStatus(null);
+    let signedIn = false;
+    try {
+      const user = await signInWithGoogle();
+      signedIn = true;
+      setGoogleUser(user);
+      const saved = await loadProfileFromCloud();
+      if (saved) {
+        const mergedBest =
+          saved.bestTimeMs !== null && bestTimeMsRef.current !== null
+            ? Math.min(saved.bestTimeMs, bestTimeMsRef.current)
+            : saved.bestTimeMs ?? bestTimeMsRef.current;
+        if (saved.profile.exp > profileRef.current.exp || saved.profile.coins > profileRef.current.coins) {
+          profileRef.current = saved.profile;
+          setProfile(saved.profile);
+          saveProfile(saved.profile);
+          sceneRef.current?.applyPlayerCustomization(saved.profile);
+          if (mergedBest !== null) {
+            saveStoredBestTime(mergedBest);
+            setBestTimeMs(mergedBest);
+          }
+          setCloudStatus('Progression Google restaurée !');
+        } else {
+          await saveProfileToCloud(profileRef.current, mergedBest);
+          setCloudStatus('Sauvegarde Google synchronisée !');
+        }
+      } else {
+        await saveProfileToCloud(profileRef.current, bestTimeMsRef.current);
+        setCloudStatus('Compte connecté et progression sauvegardée !');
+      }
+      setLastSyncedLabel(
+        new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+      );
+      void syncAndLoadLeaderboard();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setCloudError('Connexion annulée.');
+      } else if (signedIn) {
+        setCloudError('Connecté à Google, mais la synchronisation cloud a échoué. Réessayez.');
+      } else {
+        setCloudError('Impossible de se connecter à Google pour le moment.');
+      }
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [syncAndLoadLeaderboard]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudStatus(null);
+    try {
+      await signOutGoogle();
+      setGoogleUser(null);
+      setCloudStatus('Compte déconnecté.');
+    } catch {
+      setCloudError('Erreur lors de la déconnexion.');
+    } finally {
+      setCloudBusy(false);
+    }
+  }, []);
+
+  const handleManualCloudSave = useCallback(async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudStatus(null);
+    try {
+      const ok = await saveProfileToCloud(profileRef.current, bestTimeMsRef.current);
+      if (ok) {
+        setLastSyncedLabel(
+          new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+        );
+        setCloudStatus('Progression sauvegardée sur Google !');
+        void syncAndLoadLeaderboard();
+      } else {
+        setCloudError('Veuillez vérifier votre adresse Google.');
+      }
+    } catch {
+      setCloudError('Échec de la sauvegarde cloud.');
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [syncAndLoadLeaderboard]);
+
+  const handleManualCloudRestore = useCallback(async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudStatus(null);
+    try {
+      const loaded = await loadProfileFromCloud();
+      if (!loaded) {
+        setCloudError('Aucune sauvegarde trouvée sur ce compte Google.');
+        return;
+      }
+      profileRef.current = loaded.profile;
+      setProfile(loaded.profile);
+      saveProfile(loaded.profile);
+      sceneRef.current?.applyPlayerCustomization(loaded.profile);
+      if (loaded.bestTimeMs !== null) {
+        saveStoredBestTime(loaded.bestTimeMs);
+        setBestTimeMs(loaded.bestTimeMs);
+      }
+      setLastSyncedLabel(
+        new Date(loaded.updatedAtMs).toLocaleTimeString('fr-FR', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      );
+      setCloudStatus('Sauvegarde Google restaurée avec succès !');
+      void syncAndLoadLeaderboard(loaded.profile, loaded.bestTimeMs);
+    } catch {
+      setCloudError('Échec de la restauration cloud.');
+    } finally {
+      setCloudBusy(false);
+    }
+  }, [syncAndLoadLeaderboard]);
+
+  const handleSendQuickChat = useCallback((phraseIndex: number) => {
+    if (!onlineClientRef.current?.connected) return;
+    soundRef.current?.playUiClick();
+    onlineClientRef.current.sendIfConnected({
+      type: 'race:chat',
+      phraseIndex,
+    });
+  }, []);
 
   const applyProfile = useCallback((next: PlayerProfile) => {
     profileRef.current = next;
@@ -226,6 +507,34 @@ export default function App() {
     document.body.dataset.state = nextPhase;
     setPhase(nextPhase);
   }, []);
+
+  const handleFinishDrive = useCallback(() => {
+    if (gameStateRef.current.mode !== 'drive' || gameStateRef.current.phase !== 'playing') return;
+    const snap = finalizeDriveSession(gameStateRef.current);
+    soundRef.current?.playFinishFanfare(true);
+    const prevP = profileRef.current;
+    const nextExp = prevP.exp + snap.expEarned;
+    const baseUpdated: PlayerProfile = {
+      ...prevP,
+      coins: prevP.coins + snap.rewardCoins,
+      diamonds: prevP.diamonds + snap.rewardDiamonds,
+      exp: nextExp,
+      driverLevel: computeDriverLevelFromExp(nextExp),
+    };
+    const trophyRes = evaluateTrophiesAfterRace(
+      baseUpdated,
+      snap,
+      gameStateRef.current.flightUsedInRace
+    );
+    profileRef.current = trophyRes.profile;
+    setProfile(trophyRes.profile);
+    saveProfile(trophyRes.profile);
+    setNewlyUnlockedTrophies(trophyRes.newlyUnlocked);
+    setFinishSnapshot(snap);
+    syncBodyState('gameover');
+    void syncCloudSaveSilent(trophyRes.profile, bestTimeMsRef.current);
+    void syncAndLoadLeaderboard(trophyRes.profile, bestTimeMsRef.current);
+  }, [syncAndLoadLeaderboard, syncBodyState, syncCloudSaveSilent]);
 
   const completeIntro = useCallback(() => {
     if (gameStateRef.current.phase !== 'loading') return;
@@ -276,12 +585,14 @@ export default function App() {
         challengeId: challengeToRun,
         profile: profileRef.current,
         seed: Date.now() & 0xfffffff,
-        countdownSec: 3.0,
+        countdownSec: modeToRun === 'drive' ? 0 : 3.0,
       });
       fresh.phase = 'playing';
       gameStateRef.current = fresh;
 
-      soundRef.current?.playCountdownBeep(false);
+      if (modeToRun !== 'drive') {
+        soundRef.current?.playCountdownBeep(false);
+      }
       sceneRef.current?.applyPlayerCustomization(profileRef.current);
       setFinishSnapshot(null);
       setNewlyUnlockedTrophies([]);
@@ -467,10 +778,28 @@ export default function App() {
             setProfile(trophyRes.profile);
             saveProfile(trophyRes.profile);
             setNewlyUnlockedTrophies(trophyRes.newlyUnlocked);
+            void syncCloudSaveSilent(trophyRes.profile, bestTimeMsRef.current);
+            void syncAndLoadLeaderboard(trophyRes.profile, bestTimeMsRef.current);
 
             setFinishSnapshot(snap);
             syncBodyState('gameover');
           }
+        } else if (msg.type === 'race:chat_message') {
+          const msgId = `${msg.fromPlayerId}_${msg.timestampMs}_${Math.random().toString(36).slice(2, 6)}`;
+          const isSelf = msg.fromPlayerId === onlineClientRef.current?.clientId;
+          setOnlineChatMessages((prev) => [
+            ...prev.slice(-3),
+            {
+              id: msgId,
+              fromPlayerId: msg.fromPlayerId,
+              username: msg.username,
+              text: msg.text,
+              isSelf,
+            },
+          ]);
+          window.setTimeout(() => {
+            setOnlineChatMessages((prev) => prev.filter((item) => item.id !== msgId));
+          }, 3800);
         } else if (msg.type === 'matchmaking:status') {
           setIsSearchingMatch(msg.searching);
           setMatchmakingWaitingCount(msg.waitingCount);
@@ -488,7 +817,7 @@ export default function App() {
     }
     onlineClientRef.current.connect();
     return onlineClientRef.current;
-  }, [syncBodyState]);
+  }, [syncAndLoadLeaderboard, syncBodyState, syncCloudSaveSilent]);
 
   const togglePause = useCallback(() => {
     const current = gameStateRef.current.phase;
@@ -1007,16 +1336,17 @@ export default function App() {
         const displaySpeed = convertSpeed(speedKmh, activeSettings.speedUnit);
 
         if (hudRefs.current.positionText) {
-          hudRefs.current.positionText.textContent = String(state.playerPosition);
+          hudRefs.current.positionText.textContent =
+            state.mode === 'drive'
+              ? String(Math.round(state.driveDistanceMeters ?? player.s))
+              : String(state.playerPosition);
         }
         if (hudRefs.current.totalRacersText) {
-          hudRefs.current.totalRacersText.textContent = `/${state.racers.length}`;
+          hudRefs.current.totalRacersText.textContent =
+            state.mode === 'drive' ? 'm' : `/${state.racers.length}`;
         }
         if (hudRefs.current.timerText) {
-          hudRefs.current.timerText.textContent =
-            state.mode === 'online'
-              ? formatRaceTime(state.onlineRemainingMs)
-              : formatRaceTime(state.elapsedMs);
+          hudRefs.current.timerText.textContent = formatRaceTime(state.elapsedMs);
         }
         if (hudRefs.current.speedText) {
           hudRefs.current.speedText.textContent = String(displaySpeed);
@@ -1032,16 +1362,7 @@ export default function App() {
           hudRefs.current.nitroBarFill.style.width = `${nitroPct}%`;
         }
         if (hudRefs.current.progressDot) {
-          const pct =
-            state.mode === 'online'
-              ? Math.max(
-                  2,
-                  Math.min(
-                    98,
-                    (1 - state.onlineRemainingMs / Math.max(1, state.onlineDurationMs)) * 100
-                  )
-                )
-              : Math.max(2, Math.min(98, (player.s / TRACK_LENGTH) * 100));
+          const pct = Math.max(2, Math.min(98, (player.s / TRACK_LENGTH) * 100));
           hudRefs.current.progressDot.style.left = `${pct.toFixed(1)}%`;
         }
         if (hudRefs.current.draftBanner) {
@@ -1138,6 +1459,10 @@ export default function App() {
           setProfile(trophyRes.profile);
           saveProfile(trophyRes.profile);
           setNewlyUnlockedTrophies(trophyRes.newlyUnlocked);
+          void syncCloudSaveSilent(
+            trophyRes.profile,
+            snap.isNewBest ? snap.finishTimeMs : bestTimeMsRef.current
+          );
 
           setFinishSnapshot(snap);
           syncBodyState('gameover');
@@ -1230,6 +1555,20 @@ export default function App() {
               soundRef.current?.playUiClick();
               setTrophiesOpen(true);
             }}
+            onOpenLeaderboard={() => {
+              soundRef.current?.ensureStarted();
+              soundRef.current?.playUiClick();
+              setLeaderboardOpen(true);
+              void syncAndLoadLeaderboard();
+            }}
+            onOpenCloudSave={() => {
+              soundRef.current?.ensureStarted();
+              soundRef.current?.playUiClick();
+              setCloudError(null);
+              setCloudStatus(null);
+              setCloudSaveOpen(true);
+            }}
+            cloudConnected={Boolean(googleUser?.emailVerified)}
             onUpdateUsername={handleUpdateUsername}
             onBuyOrEquipCar={handleBuyOrEquipCar}
             onBuyOrEquipCharacter={handleBuyOrEquipCharacter}
@@ -1367,6 +1706,9 @@ export default function App() {
               soundRef.current?.ensureStarted();
               dropSpikeRef.current = true;
             }}
+            onlineChatMessages={onlineChatMessages}
+            onSendQuickChat={handleSendQuickChat}
+            onFinishDrive={handleFinishDrive}
           />
         )}
 
@@ -1438,6 +1780,36 @@ export default function App() {
             onClose={() => setTrophiesOpen(false)}
           />
         )}
+
+        <LeaderboardModal
+          open={leaderboardOpen}
+          entries={leaderboardEntries}
+          currentUserId={getLocalLeaderboardId()}
+          loading={leaderboardLoading}
+          cloudConnected={Boolean(googleUser?.emailVerified)}
+          onRefresh={() => void syncAndLoadLeaderboard()}
+          onOpenCloudSave={() => {
+            setLeaderboardOpen(false);
+            setCloudError(null);
+            setCloudStatus(null);
+            setCloudSaveOpen(true);
+          }}
+          onClose={() => setLeaderboardOpen(false)}
+        />
+
+        <GoogleSaveModal
+          open={cloudSaveOpen}
+          user={googleUser}
+          busy={cloudBusy}
+          statusMessage={cloudStatus}
+          errorMessage={cloudError}
+          lastSyncedLabel={lastSyncedLabel}
+          onSignIn={() => void handleGoogleSignIn()}
+          onSignOut={() => void handleGoogleSignOut()}
+          onSaveCloud={() => void handleManualCloudSave()}
+          onLoadCloud={() => void handleManualCloudRestore()}
+          onClose={() => setCloudSaveOpen(false)}
+        />
         </div>
       </div>
     </main>

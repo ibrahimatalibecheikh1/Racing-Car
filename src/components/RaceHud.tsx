@@ -15,9 +15,21 @@ import {
   Eye,
   Car,
   Gauge,
+  MessageCircle,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import type { CameraView, ControlMode, SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
+import { QUICK_CHAT_PHRASES } from '../shared/multiplayerTypes';
+
+export interface OnlineChatBubble {
+  id: string;
+  fromPlayerId: string;
+  username: string;
+  text: string;
+  isSelf: boolean;
+}
 
 export interface HudDomRefs {
   positionText: HTMLSpanElement | null;
@@ -57,6 +69,9 @@ interface RaceHudProps {
   onBoostChange: (active: boolean) => void;
   onRunChange?: (active: boolean) => void;
   onDropSpike: () => void;
+  onlineChatMessages?: OnlineChatBubble[];
+  onSendQuickChat?: (phraseIndex: number) => void;
+  onFinishDrive?: () => void;
 }
 
 export function RaceHud({
@@ -77,6 +92,9 @@ export function RaceHud({
   onBoostChange,
   onRunChange,
   onDropSpike,
+  onlineChatMessages = [],
+  onSendQuickChat,
+  onFinishDrive,
 }: RaceHudProps) {
   const [leftHeld, setLeftHeld] = useState(false);
   const [rightHeld, setRightHeld] = useState(false);
@@ -85,6 +103,7 @@ export function RaceHud({
   const [wheelAngle, setWheelAngle] = useState(0);
   const [sliderPos, setSliderPos] = useState(0);
   const [joystickPos, setJoystickPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [chatOpen, setChatOpen] = useState(false);
 
   const leftActiveRef = useRef(false);
   const rightActiveRef = useRef(false);
@@ -105,6 +124,7 @@ export function RaceHud({
     setWheelAngle(0);
     setSliderPos(0);
     setJoystickPos({ x: 0, y: 0 });
+    setChatOpen(false);
   }, [mode, controlMode]);
 
   const syncAxis = () => {
@@ -179,7 +199,7 @@ export function RaceHud({
         <div className="flex items-center gap-2">
           <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-3 py-1 shadow-lg flex items-baseline gap-1.5">
             <span className="text-[8px] font-black tracking-widest uppercase text-cyan-300">
-              {mode === 'timetrial' ? 'CHRONO' : mode === 'online' ? 'POS' : 'POS'}
+              {mode === 'drive' ? 'DRIVE' : mode === 'timetrial' ? 'CHRONO' : 'POS'}
             </span>
             <span
               ref={(el) => {
@@ -188,7 +208,7 @@ export function RaceHud({
               data-testid="hud-position"
               className="text-[22px] font-black italic leading-none text-white tabular-nums"
             >
-              {mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
+              {mode === 'drive' ? '∞' : mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
             </span>
             <span
               ref={(el) => {
@@ -196,13 +216,19 @@ export function RaceHud({
               }}
               className="text-xs font-bold italic text-cyan-300/90 tabular-nums"
             >
-              /{mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}
+              {mode === 'drive' ? 'm' : `/${mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}`}
             </span>
           </div>
 
           <div className="hidden sm:flex flex-col gap-0.5 w-[108px]">
             <div className="flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-amber-300">
-              <span>{mode === 'online' && onlineRoomCode ? onlineRoomCode : `NIV.${level}`}</span>
+              <span>
+                {mode === 'online' && onlineRoomCode
+                  ? onlineRoomCode
+                  : mode === 'drive'
+                  ? 'PIÈCES ∞'
+                  : `NIV.${level}`}
+              </span>
               <span
                 ref={(el) => {
                   hudRefs.current.zoneLabelText = el;
@@ -233,8 +259,8 @@ export function RaceHud({
         <div className="flex items-center gap-2 pointer-events-auto">
           <div className="hud-skew-center bg-[#0c1526]/90 border-b-2 border-white/25 px-3.5 py-0.5 shadow-lg flex items-center gap-2">
             {mode === 'online' && (
-              <span className="text-[8px] font-black uppercase tracking-widest text-amber-300">
-                RESTE
+              <span className="text-[8px] font-black uppercase tracking-widest text-cyan-300">
+                ARRIVÉE
               </span>
             )}
             <span
@@ -262,6 +288,43 @@ export function RaceHud({
               +0
             </span>
           </div>
+
+          {mode === 'drive' && onFinishDrive && (
+            <button
+              type="button"
+              data-testid="drive-finish-btn"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onFinishDrive();
+              }}
+              className="h-7 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-200 flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wider cursor-pointer shadow"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Encaisser</span>
+            </button>
+          )}
+
+          {mode === 'online' && onSendQuickChat && (
+            <button
+              type="button"
+              data-testid="online-chat-toggle-btn"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setChatOpen((v) => !v);
+              }}
+              aria-label="Discussion rapide"
+              className={`h-7 px-2 rounded-lg border flex items-center gap-1 text-[9.5px] font-black uppercase cursor-pointer transition-colors ${
+                chatOpen
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-200'
+                  : 'bg-[#0c1526]/88 border-emerald-400/60 text-emerald-200 hover:bg-emerald-500/20'
+              }`}
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Chat</span>
+            </button>
+          )}
 
           <div className="flex items-center gap-1">
             <button
@@ -434,6 +497,67 @@ export function RaceHud({
           </div>
         </div>
       </div>
+
+      {/* Online Floating Quick Chat Bubbles */}
+      {mode === 'online' && onlineChatMessages.length > 0 && (
+        <div
+          data-testid="online-chat-feed"
+          className="absolute top-12 left-3 z-30 flex flex-col gap-1 max-w-[260px] pointer-events-none"
+        >
+          {onlineChatMessages.slice(-3).map((msg) => (
+            <div
+              key={msg.id}
+              className={`px-2.5 py-1 rounded-xl border text-[10.5px] font-bold shadow-lg ${
+                msg.isSelf
+                  ? 'bg-cyan-500/88 border-cyan-200 text-slate-950'
+                  : 'bg-[#0b1325]/92 border-emerald-400/60 text-white'
+              }`}
+            >
+              <span className="font-black uppercase mr-1">{msg.username} :</span>
+              <span>{msg.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Online Quick Chat Phrase Picker (6 exact phrases) */}
+      {mode === 'online' && chatOpen && onSendQuickChat && (
+        <div
+          data-testid="online-chat-panel"
+          className="absolute top-11 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-[540px] rounded-xl bg-[#091224]/95 border border-emerald-400/60 p-2 shadow-2xl pointer-events-auto"
+        >
+          <div className="flex items-center justify-between mb-1.5 px-1">
+            <span className="text-[9.5px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1">
+              <MessageCircle className="w-3 h-3" />
+              Discussion rapide
+            </span>
+            <button
+              type="button"
+              onClick={() => setChatOpen(false)}
+              aria-label="Fermer la discussion"
+              className="p-0.5 rounded bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1">
+            {QUICK_CHAT_PHRASES.map((phrase, idx) => (
+              <button
+                key={phrase}
+                type="button"
+                data-testid={`online-chat-phrase-${idx}`}
+                onClick={() => {
+                  onSendQuickChat(idx);
+                  setChatOpen(false);
+                }}
+                className="px-2 py-1.5 rounded-lg bg-white/8 hover:bg-emerald-500/25 border border-white/15 hover:border-emerald-300 text-[10px] font-bold text-white text-left leading-tight cursor-pointer transition-colors"
+              >
+                {phrase}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Bottom Side Controls ("en Côte"): pinned absolutely for rock-solid iOS Safari visibility */}
       <div className="ios-touch-dock absolute inset-x-0 bottom-0 px-3.5 pb-2.5 safe-bottom-dock flex items-end justify-between gap-3 pointer-events-none">
@@ -618,33 +742,35 @@ export function RaceHud({
 
         {/* RIGHT SIDE: Small Round Pointe (Rear Spike) + Nitro + Side Accélérer */}
         <div className="pointer-events-auto flex items-end gap-2 touch-none">
-          {/* Small Round Rear Spike Button ("Pointe") */}
-          <button
-            ref={(el) => {
-              hudRefs.current.spikeBtn = el;
-            }}
-            type="button"
-            data-testid="spike-btn"
-            tabIndex={-1}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              onDropSpike();
-            }}
-            aria-label="Lancer une pointe à l’arrière pour crever les pneus adverses"
-            title="Pointe arrière (crever pneus adverses)"
-            className="btn-spike-solid relative w-12 h-12 rounded-full flex flex-col items-center justify-center active:scale-90 transition-transform cursor-pointer shrink-0"
-          >
-            <Crosshair className="w-5 h-5" />
-            <span
+          {/* Small Round Rear Spike Button ("Pointe") — hidden in peaceful Drive mode */}
+          {mode !== 'drive' && (
+            <button
               ref={(el) => {
-                hudRefs.current.spikeAmmoText = el;
+                hudRefs.current.spikeBtn = el;
               }}
-              data-testid="spike-ammo-count"
-              className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 border border-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums"
+              type="button"
+              data-testid="spike-btn"
+              tabIndex={-1}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onDropSpike();
+              }}
+              aria-label="Lancer une pointe à l’arrière pour crever les pneus adverses"
+              title="Pointe arrière (crever pneus adverses)"
+              className="btn-spike-solid relative w-12 h-12 rounded-full flex flex-col items-center justify-center active:scale-90 transition-transform cursor-pointer shrink-0"
             >
-              3
-            </span>
-          </button>
+              <Crosshair className="w-5 h-5" />
+              <span
+                ref={(el) => {
+                  hudRefs.current.spikeAmmoText = el;
+                }}
+                data-testid="spike-ammo-count"
+                className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 border border-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums"
+              >
+                3
+              </span>
+            </button>
+          )}
 
           {/* Nitro Button (Right side in solo/timetrial only — moved left in online) */}
           {mode !== 'online' && (

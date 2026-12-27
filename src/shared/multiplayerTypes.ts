@@ -3,6 +3,16 @@ export type RoomDurationMinutes = 1 | 2 | 3 | 4 | 5;
 export const ALLOWED_ROOM_DURATIONS: readonly RoomDurationMinutes[] = [1, 2, 3, 4, 5];
 export const MAX_ROOM_PLAYERS = 999; // Unlimited lobby rooms (UI shows ∞)
 export const MIN_START_PLAYERS = 2;
+export const ONLINE_FINISH_LINE_S = 5600;
+
+export const QUICK_CHAT_PHRASES: readonly string[] = [
+  'Que le meilleur gagne',
+  'Je parie que tu vas perdre contre moi',
+  'Tu es si rapide',
+  'Tu te crois plus rapide',
+  'Félicitations',
+  'Courage',
+];
 
 export type RoomPhase = 'lobby' | 'racing' | 'finished';
 
@@ -37,6 +47,7 @@ export interface OnlinePlayerSummary {
   bombsHit: number;
   connected: boolean;
   forfeited?: boolean;
+  finishedAtMs?: number | null;
 }
 
 export interface RoomStatePayload {
@@ -50,7 +61,9 @@ export interface RoomStatePayload {
   seed: number;
   countdownMs: number;
   raceDurationMs: number;
+  elapsedMs?: number;
   remainingMs: number;
+  finishLineMeters?: number;
   players: OnlinePlayerSummary[];
 }
 
@@ -67,6 +80,7 @@ export interface OnlineStandingEntry {
   rewardCoins?: number;
   rewardDiamonds?: number;
   forfeited?: boolean;
+  finishTimeMs?: number | null;
 }
 
 export type ClientToServerMessage =
@@ -139,6 +153,10 @@ export type ClientToServerMessage =
       targetPlayerId: string;
     }
   | {
+      type: 'race:chat';
+      phraseIndex: number;
+    }
+  | {
       type: 'matchmaking:join';
       durationMinutes?: number;
       trackIndex?: number;
@@ -198,6 +216,14 @@ export type ServerToClientMessage =
       type: 'race:spike_struck';
       fromPlayerId: string;
       targetPlayerId: string;
+    }
+  | {
+      type: 'race:chat_message';
+      fromPlayerId: string;
+      username: string;
+      flagId: string;
+      text: string;
+      timestampMs: number;
     }
   | {
       type: 'matchmaking:status';

@@ -1,0 +1,336 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Reusable Primitives ----
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 48));
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    // ---- Validation Blueprint: PlayerCloudSave ----
+    function isValidUpgrades(up) {
+      return up is map
+        && up.keys().hasAll(['engine', 'accel', 'nitro', 'bombs'])
+        && up.keys().hasOnly(['engine', 'accel', 'nitro', 'bombs'])
+        && isBoundedInt(up.engine, 1, 5)
+        && isBoundedInt(up.accel, 1, 5)
+        && isBoundedInt(up.nitro, 1, 5)
+        && isBoundedInt(up.bombs, 1, 5);
+    }
+
+    function isValidStats(st) {
+      return st is map
+        && st.keys().hasAll([
+          'racesCompleted',
+          'soloWins',
+          'podiums',
+          'onlineRaces',
+          'onlineWins',
+          'totalOvertakes',
+          'totalCoinsCollected',
+          'bestTopSpeedKmh',
+          'flightsCompleted',
+          'timeTrialsPassed'
+        ])
+        && st.keys().hasOnly([
+          'racesCompleted',
+          'soloWins',
+          'podiums',
+          'onlineRaces',
+          'onlineWins',
+          'totalOvertakes',
+          'totalCoinsCollected',
+          'bestTopSpeedKmh',
+          'flightsCompleted',
+          'timeTrialsPassed'
+        ])
+        && isBoundedInt(st.racesCompleted, 0, 999999)
+        && isBoundedInt(st.soloWins, 0, 999999)
+        && isBoundedInt(st.podiums, 0, 999999)
+        && isBoundedInt(st.onlineRaces, 0, 999999)
+        && isBoundedInt(st.onlineWins, 0, 999999)
+        && isBoundedInt(st.totalOvertakes, 0, 9999999)
+        && isBoundedInt(st.totalCoinsCollected, 0, 99999999)
+        && isBoundedInt(st.bestTopSpeedKmh, 0, 999)
+        && isBoundedInt(st.flightsCompleted, 0, 999999)
+        && isBoundedInt(st.timeTrialsPassed, 0, 999999);
+    }
+
+    function isValidPlayerCloudSave(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId',
+          'username',
+          'coins',
+          'diamonds',
+          'exp',
+          'driverLevel',
+          'currentLevel',
+          'highestLevel',
+          'equippedCarId',
+          'equippedCharacterId',
+          'ownedCarIds',
+          'ownedCharacterIds',
+          'unlockedTrophyIds',
+          'completedChallenges',
+          'carColorHex',
+          'accentColorHex',
+          'rimStyle',
+          'flagId',
+          'customText',
+          'customTextColor',
+          'upgrades',
+          'levelStars',
+          'stats',
+          'bestTimeMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'username',
+          'coins',
+          'diamonds',
+          'exp',
+          'driverLevel',
+          'currentLevel',
+          'highestLevel',
+          'equippedCarId',
+          'equippedCharacterId',
+          'ownedCarIds',
+          'ownedCharacterIds',
+          'unlockedTrophyIds',
+          'completedChallenges',
+          'carColorHex',
+          'accentColorHex',
+          'rimStyle',
+          'flagId',
+          'customText',
+          'customTextColor',
+          'upgrades',
+          'levelStars',
+          'stats',
+          'bestTimeMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.username, 2, 16)
+        && isBoundedInt(data.coins, 0, 9999999)
+        && isBoundedInt(data.diamonds, 0, 999999)
+        && isBoundedInt(data.exp, 0, 999999999)
+        && isBoundedInt(data.driverLevel, 1, 9999)
+        && isBoundedInt(data.currentLevel, 1, 999999)
+        && isBoundedInt(data.highestLevel, 1, 999999)
+        && isBoundedString(data.equippedCarId, 1, 32)
+        && isBoundedString(data.equippedCharacterId, 0, 32)
+        && isBoundedStringList(data.ownedCarIds, 24)
+        && isBoundedStringList(data.ownedCharacterIds, 24)
+        && isBoundedStringList(data.unlockedTrophyIds, 64)
+        && isBoundedStringList(data.completedChallenges, 32)
+        && isBoundedInt(data.carColorHex, 0, 16777215)
+        && isBoundedInt(data.accentColorHex, 0, 16777215)
+        && data.rimStyle in ['chrome', 'matte', 'gold', 'cyan']
+        && isBoundedString(data.flagId, 1, 12)
+        && isBoundedString(data.customText, 0, 16)
+        && isBoundedString(data.customTextColor, 7, 7)
+        && data.customTextColor.matches('^#[0-9a-fA-F]{6}$')
+        && isValidUpgrades(data.upgrades)
+        && data.levelStars is map
+        && data.levelStars.size() <= 500
+        && isValidStats(data.stats)
+        && isBoundedInt(data.bestTimeMs, 0, 86400000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Validation Blueprint: LeaderboardEntry (Public Non-PII) ----
+    function isValidLeaderboardEntry(data) {
+      return data is map
+        && data.keys().hasAll([
+          'ownerId',
+          'isPublic',
+          'username',
+          'flagId',
+          'trophiesCount',
+          'totalTrophies',
+          'bestTimeMs',
+          'currentLevel',
+          'highestLevel',
+          'driverLevel',
+          'totalStars',
+          'coins',
+          'onlineWins',
+          'onlineRaces',
+          'onlinePoints',
+          'score',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'isPublic',
+          'username',
+          'flagId',
+          'trophiesCount',
+          'totalTrophies',
+          'bestTimeMs',
+          'currentLevel',
+          'highestLevel',
+          'driverLevel',
+          'totalStars',
+          'coins',
+          'onlineWins',
+          'onlineRaces',
+          'onlinePoints',
+          'score',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.isPublic is bool
+        && data.isPublic == true
+        && isBoundedString(data.username, 2, 16)
+        && isBoundedString(data.flagId, 1, 12)
+        && isBoundedInt(data.trophiesCount, 0, 100)
+        && isBoundedInt(data.totalTrophies, 1, 100)
+        && isBoundedInt(data.bestTimeMs, 0, 86400000)
+        && isBoundedInt(data.currentLevel, 1, 999999)
+        && isBoundedInt(data.highestLevel, 1, 999999)
+        && isBoundedInt(data.driverLevel, 1, 9999)
+        && isBoundedInt(data.totalStars, 0, 999999)
+        && isBoundedInt(data.coins, 0, 9999999)
+        && isBoundedInt(data.onlineWins, 0, 999999)
+        && isBoundedInt(data.onlineRaces, 0, 999999)
+        && isBoundedInt(data.onlinePoints, 0, 99999999)
+        && isBoundedInt(data.score, 0, 999999999)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /saves/{userId}: Private Google Cloud Save ----
+    match /saves/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerCloudSave(incoming())
+        && incoming().ownerId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidPlayerCloudSave(incoming())
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'coins',
+          'diamonds',
+          'exp',
+          'driverLevel',
+          'currentLevel',
+          'highestLevel',
+          'equippedCarId',
+          'equippedCharacterId',
+          'ownedCarIds',
+          'ownedCharacterIds',
+          'unlockedTrophyIds',
+          'completedChallenges',
+          'carColorHex',
+          'accentColorHex',
+          'rimStyle',
+          'flagId',
+          'customText',
+          'customTextColor',
+          'upgrades',
+          'levelStars',
+          'stats',
+          'bestTimeMs',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // ---- /leaderboard/{userId}: Public Non-PII Player Rankings ----
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && (resource == null || existing().isPublic == true);
+      allow list: if resource.data.isPublic == true;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().ownerId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidLeaderboardEntry(incoming())
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'flagId',
+          'trophiesCount',
+          'totalTrophies',
+          'bestTimeMs',
+          'currentLevel',
+          'highestLevel',
+          'driverLevel',
+          'totalStars',
+          'coins',
+          'onlineWins',
+          'onlineRaces',
+          'onlinePoints',
+          'score',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

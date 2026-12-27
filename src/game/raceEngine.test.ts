@@ -1069,6 +1069,157 @@ test('settings sanitization validates resolutionMode and graphicsQuality and ada
   assert.ok(autoLow < autoHigh);
 });
 
+test('drive mode spawns zero rivals or obstacles, awards distance coins, and banks without inflating solo race counts', async () => {
+  const { finalizeDriveSession } = await import('./raceEngine');
+  const { evaluateTrophiesAfterRace } = await import('./trophies');
+  const { sanitizeProfile } = await import('./profile');
+
+  const driveState = createInitialRaceState(null, {
+    mode: 'drive',
+    countdownSec: 0,
+    seed: 2027,
+  });
+  driveState.phase = 'playing';
+
+  assert.equal(driveState.racers.length, 1, 'drive mode has zero AI rivals');
+  assert.equal(
+    driveState.trackItems.some((it) => it.kind === 'obstacle'),
+    false,
+    'drive mode has zero obstacles'
+  );
+  const coinCount = driveState.trackItems.filter((it) => it.kind === 'coin').length;
+  assert.ok(coinCount >= 50, 'drive mode populates dense coin lines');
+
+  // Clear items so we measure exact distance coin rate (+1 coin per 40m)
+  driveState.trackItems = [];
+  driveState.coinsCollected = 0;
+  driveState.driveDistanceMeters = 0;
+  driveState.driveCoinCursorMeters = 0;
+  driveState.racers[0].speedMps = 80;
+  driveState.racers[0].s = 100;
+
+  for (let i = 0; i < 40; i++) {
+    stepRaceSimulation(driveState, 0.05, {
+      steerAxis: 0,
+      sliderTargetNormalized: null,
+      boostHeld: false,
+      brakeHeld: false,
+    });
+  }
+  const dist = driveState.driveDistanceMeters ?? 0;
+  assert.ok(dist >= 120, 'car drives smoothly forward in drive mode');
+  assert.equal(driveState.coinsCollected, Math.floor(dist / 40), 'awards +1 coin per 40m driven');
+  assert.equal(driveState.phase, 'playing', 'drive mode does not auto-finish on timeout');
+
+  // Bank Drive rewards and ensure solo counters are untouched
+  driveState.driveDistanceMeters = 2000;
+  driveState.coinsCollected = 150;
+  const snap = finalizeDriveSession(driveState);
+  assert.equal(driveState.phase, 'gameover');
+  assert.equal(snap.mode, 'drive');
+  assert.equal(snap.rewardCoins, 150 + Math.floor(2000 / 250) * 20);
+  assert.equal(snap.rewardDiamonds, 1);
+  assert.ok(snap.expEarned >= 15);
+
+  const baseProfile = sanitizeProfile({
+    coins: 100,
+    stats: {
+      ...DEFAULT_PROFILE.stats,
+      racesCompleted: 3,
+      soloWins: 1,
+      podiums: 2,
+    },
+  });
+  const afterDrive = evaluateTrophiesAfterRace(baseProfile, snap, false);
+  assert.equal(afterDrive.profile.stats.racesCompleted, 3, 'drive does not inflate racesCompleted');
+  assert.equal(afterDrive.profile.stats.soloWins, 1, 'drive does not inflate soloWins');
+  assert.equal(afterDrive.profile.stats.podiums, 2, 'drive does not inflate podiums');
+});
+
+test('quick chat exposes exact 6 requested French phrases', async () => {
+  const { QUICK_CHAT_PHRASES } = await import('../shared/multiplayerTypes');
+  assert.deepEqual(QUICK_CHAT_PHRASES, [
+    'Que le meilleur gagne',
+    'Je parie que tu vas perdre contre moi',
+    'Tu es si rapide',
+    'Tu te crois plus rapide',
+    'Félicitations',
+    'Courage',
+  ]);
+});
+
+test('leaderboardTypes sanitizes, computes points/score, sorts all modes, and merges entries cleanly', async () => {
+  const {
+    computeOnlinePoints,
+    computeLeaderboardScore,
+    sanitizeLeaderboardEntry,
+    sortLeaderboardEntries,
+    mergeLeaderboardLists,
+  } = await import('../shared/leaderboardTypes');
+
+  assert.equal(computeOnlinePoints(3, 5), 3 * 100 + 2 * 20);
+  const rawA = sanitizeLeaderboardEntry({
+    id: 'alice!!',
+    username: '  alice_pro!! ',
+    flagId: 'fr',
+    trophiesCount: 10,
+    totalTrophies: 14,
+    bestTimeMs: 58_500,
+    currentLevel: 8,
+    highestLevel: 12,
+    driverLevel: 5,
+    totalStars: 24,
+    onlineWins: 4,
+    onlineRaces: 6,
+    updatedAtMs: 1000,
+  });
+  assert.ok(rawA);
+  assert.equal(rawA.id, 'alice');
+  assert.equal(rawA.username, 'ALICE_PRO');
+  assert.equal(rawA.onlinePoints, 440);
+  assert.equal(rawA.score, computeLeaderboardScore(rawA));
+
+  const rawB = sanitizeLeaderboardEntry({
+    id: 'bob',
+    username: 'BOB',
+    flagId: 'sn',
+    trophiesCount: 12,
+    totalTrophies: 14,
+    bestTimeMs: 65_000,
+    currentLevel: 4,
+    highestLevel: 6,
+    driverLevel: 3,
+    totalStars: 18,
+    onlineWins: 1,
+    onlineRaces: 2,
+    updatedAtMs: 2000,
+  });
+  assert.ok(rawB);
+
+  const byOverall = sortLeaderboardEntries([rawB, rawA], 'overall');
+  assert.equal(byOverall[0].id, 'alice');
+
+  const byOnline = sortLeaderboardEntries([rawB, rawA], 'online');
+  assert.equal(byOnline[0].id, 'alice');
+
+  const byTime = sortLeaderboardEntries([rawB, rawA], 'time');
+  assert.equal(byTime[0].id, 'alice');
+
+  const byTrophies = sortLeaderboardEntries([rawA, rawB], 'trophies');
+  assert.equal(byTrophies[0].id, 'bob');
+
+  const rawBNewer = sanitizeLeaderboardEntry({
+    ...rawB,
+    onlineWins: 5,
+    onlineRaces: 6,
+    updatedAtMs: 3000,
+  });
+  assert.ok(rawBNewer);
+  const merged = mergeLeaderboardLists([rawBNewer], [rawA, rawB]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged.find((e) => e.id === 'bob')?.onlineWins, 5);
+});
+
 
 
 

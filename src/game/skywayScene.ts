@@ -1577,7 +1577,7 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
 
   function syncFromState(state: RaceWorldState, dt: number, elapsedSec: number) {
     const player = state.racers[state.playerIndex];
-    gantryGroup.visible = state.mode !== 'online';
+    gantryGroup.visible = state.mode !== 'drive';
     const terrain =
       state.mode === 'online' && state.onlineTerrainIndex !== undefined
         ? getTerrainByIndex(state.onlineTerrainIndex)

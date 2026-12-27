@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, ChevronLeft, ChevronRight, CircleDot, MoveHorizontal, Monitor, Smartphone, Sparkles } from 'lucide-react';
+import { SlidersHorizontal, Music, Gauge, Paintbrush, RotateCcw, X, Check, ChevronLeft, ChevronRight, CircleDot, MoveHorizontal, Monitor, Smartphone, Cpu } from 'lucide-react';
 import {
   CAR_COLOR_PRESETS,
   DEFAULT_SETTINGS,
@@ -491,7 +491,7 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
               {/* Graphics Quality Selector */}
               <div>
                 <div className="flex items-center gap-1.5 mb-1">
-                  <Sparkles className="w-3 h-3 text-amber-300" />
+                  <Cpu className="w-3 h-3 text-amber-300" />
                   <span className="text-[10.5px] font-semibold text-slate-300">
                     Qualité graphique
                   </span>

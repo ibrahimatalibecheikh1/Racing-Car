@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { RoomManager } from './src/server/roomManager.ts';
-import type { ClientToServerMessage, ServerToClientMessage } from './src/shared/multiplayerTypes.ts';
+import { LeaderboardStore } from './src/server/leaderboardStore.ts';
+import {
+  QUICK_CHAT_PHRASES,
+  type ClientToServerMessage,
+  type ServerToClientMessage,
+} from './src/shared/multiplayerTypes.ts';
+import type { LeaderboardSortKey } from './src/shared/leaderboardTypes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,9 +21,30 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '8kb' }));
+
+  const leaderboardStore = new LeaderboardStore();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.get('/api/leaderboard', (req, res) => {
+    const sortRaw = String(req.query.sort ?? 'overall');
+    const sortBy: LeaderboardSortKey =
+      sortRaw === 'online' || sortRaw === 'time' || sortRaw === 'trophies' ? sortRaw : 'overall';
+    const limitRaw = Number(req.query.limit ?? 50);
+    const limitCount = Number.isFinite(limitRaw) ? limitRaw : 50;
+    res.json({ entries: leaderboardStore.list(sortBy, limitCount) });
+  });
+
+  app.post('/api/leaderboard', (req, res) => {
+    const saved = leaderboardStore.upsert(req.body ?? {});
+    if (!saved) {
+      res.status(400).json({ ok: false, error: 'Données de classement invalides.' });
+      return;
+    }
+    res.json({ ok: true, entry: saved, entries: leaderboardStore.list('overall', 50) });
   });
 
   const server = http.createServer(app);
@@ -68,6 +95,7 @@ async function startServer() {
 
   const roomManager = new RoomManager();
   const sockets = new Map<string, WebSocket>();
+  const lastChatSentAt = new Map<string, number>();
   let nextClientSeq = 1;
 
   function sendTo(clientId: string, payload: ServerToClientMessage) {
@@ -220,7 +248,36 @@ async function startServer() {
         }
 
         case 'race:telemetry': {
-          roomManager.applyTelemetry(clientId, msg);
+          const telRes = roomManager.applyTelemetry(clientId, msg, nowMs);
+          if (telRes?.justFinished && telRes.standings) {
+            broadcastRoom(telRes.room.code, () => ({
+              type: 'room:race_finished',
+              room: roomManager.toRoomPayload(telRes.room, nowMs),
+              standings: telRes.standings!,
+            }));
+          }
+          break;
+        }
+
+        case 'race:chat': {
+          const room = roomManager.getRoomForClient(clientId);
+          if (!room || room.phase !== 'racing') return;
+          const player = room.players.find((p) => p.id === clientId);
+          if (!player || player.forfeited || !player.connected) return;
+          const idx = typeof msg.phraseIndex === 'number' && Number.isInteger(msg.phraseIndex) ? msg.phraseIndex : -1;
+          if (idx < 0 || idx >= QUICK_CHAT_PHRASES.length) return;
+          const lastSent = lastChatSentAt.get(clientId) ?? 0;
+          if (nowMs - lastSent < 800) return;
+          lastChatSentAt.set(clientId, nowMs);
+          const text = QUICK_CHAT_PHRASES[idx];
+          broadcastRoom(room.code, () => ({
+            type: 'race:chat_message',
+            fromPlayerId: clientId,
+            username: player.appearance.username,
+            flagId: player.appearance.flagId,
+            text,
+            timestampMs: nowMs,
+          }));
           break;
         }
 
@@ -229,7 +286,7 @@ async function startServer() {
           if (!room || room.phase !== 'racing') return;
           const sVal = typeof msg.s === 'number' && Number.isFinite(msg.s) ? Math.max(0, Math.min(40_000, msg.s)) : 0;
           const laneVal =
-            typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-6.5, Math.min(6.5, msg.laneX)) : 0;
+            typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-8.2, Math.min(8.2, msg.laneX)) : 0;
           const spdVal =
             typeof msg.speedMps === 'number' && Number.isFinite(msg.speedMps) ? Math.max(20, Math.min(180, msg.speedMps)) : 100;
           const isDouble = Boolean(msg.isDouble);
@@ -267,7 +324,7 @@ async function startServer() {
           if (!room || room.phase !== 'racing') return;
           const sVal = typeof msg.s === 'number' && Number.isFinite(msg.s) ? Math.max(0, Math.min(40_000, msg.s)) : 0;
           const laneVal =
-            typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-6.5, Math.min(6.5, msg.laneX)) : 0;
+            typeof msg.laneX === 'number' && Number.isFinite(msg.laneX) ? Math.max(-8.2, Math.min(8.2, msg.laneX)) : 0;
           broadcastRoom(
             room.code,
             () => ({
@@ -348,6 +405,7 @@ async function startServer() {
 
     ws.on('close', () => {
       sockets.delete(clientId);
+      lastChatSentAt.delete(clientId);
       const nowMs = Date.now();
       const leaveRes = roomManager.leaveRoom(clientId, nowMs);
       if (leaveRes.finishedRoom && leaveRes.standings) {

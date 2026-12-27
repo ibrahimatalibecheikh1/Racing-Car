@@ -1,0 +1,276 @@
+{
+  "entities": {
+    "PlayerCloudSave": {
+      "title": "PlayerCloudSave",
+      "description": "Private cloud save backup of a player's Racing Car 2027 progression, garage, stats, trophies, and best time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the save owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "description": "Sanitized player display name.",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "coins": {
+          "type": "number",
+          "description": "Saved coin balance."
+        },
+        "diamonds": {
+          "type": "number",
+          "description": "Saved diamond balance."
+        },
+        "exp": {
+          "type": "number",
+          "description": "Total driver experience points."
+        },
+        "driverLevel": {
+          "type": "number",
+          "description": "Computed driver level."
+        },
+        "currentLevel": {
+          "type": "number",
+          "description": "Currently selected campaign level."
+        },
+        "highestLevel": {
+          "type": "number",
+          "description": "Highest unlocked campaign level."
+        },
+        "equippedCarId": {
+          "type": "string",
+          "description": "ID of equipped car model.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "equippedCharacterId": {
+          "type": "string",
+          "description": "ID of equipped driver character or empty string.",
+          "maxLength": 32
+        },
+        "ownedCarIds": {
+          "type": "array",
+          "description": "Bounded list of owned car IDs (max 24)."
+        },
+        "ownedCharacterIds": {
+          "type": "array",
+          "description": "Bounded list of owned driver character IDs (max 24)."
+        },
+        "unlockedTrophyIds": {
+          "type": "array",
+          "description": "Bounded list of unlocked trophy IDs (max 64)."
+        },
+        "completedChallenges": {
+          "type": "array",
+          "description": "Bounded list of completed time-trial challenge IDs (max 32)."
+        },
+        "carColorHex": {
+          "type": "number",
+          "description": "Car body paint color hex integer."
+        },
+        "accentColorHex": {
+          "type": "number",
+          "description": "Car accent paint color hex integer."
+        },
+        "rimStyle": {
+          "type": "string",
+          "enum": ["chrome", "matte", "gold", "cyan"]
+        },
+        "flagId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "customText": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "customTextColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "maxLength": 7
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Car upgrade levels (engine, accel, nitro, bombs)."
+        },
+        "levelStars": {
+          "type": "object",
+          "description": "Map of level number string to earned stars (1-3)."
+        },
+        "stats": {
+          "type": "object",
+          "description": "Lifetime player statistics."
+        },
+        "bestTimeMs": {
+          "type": "number",
+          "description": "Best time-trial/solo record in milliseconds (0 if none)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest save."
+        }
+      },
+      "required": [
+        "ownerId",
+        "username",
+        "coins",
+        "diamonds",
+        "exp",
+        "driverLevel",
+        "currentLevel",
+        "highestLevel",
+        "equippedCarId",
+        "equippedCharacterId",
+        "ownedCarIds",
+        "ownedCharacterIds",
+        "unlockedTrophyIds",
+        "completedChallenges",
+        "carColorHex",
+        "accentColorHex",
+        "rimStyle",
+        "flagId",
+        "customText",
+        "customTextColor",
+        "upgrades",
+        "levelStars",
+        "stats",
+        "bestTimeMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII player ranking entry shown in the Racing Car 2027 leaderboard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Explicit visibility flag enforced by security rules on list queries."
+        },
+        "username": {
+          "type": "string",
+          "description": "Public sanitized pilot display name.",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "flagId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "trophiesCount": {
+          "type": "number",
+          "description": "Number of unlocked achievements."
+        },
+        "totalTrophies": {
+          "type": "number",
+          "description": "Total available achievements."
+        },
+        "bestTimeMs": {
+          "type": "number",
+          "description": "Best time-trial/solo time in milliseconds (0 if unset)."
+        },
+        "currentLevel": {
+          "type": "number",
+          "description": "Current campaign level."
+        },
+        "highestLevel": {
+          "type": "number",
+          "description": "Highest unlocked campaign level."
+        },
+        "driverLevel": {
+          "type": "number",
+          "description": "Driver EXP level."
+        },
+        "totalStars": {
+          "type": "number",
+          "description": "Total stars earned."
+        },
+        "coins": {
+          "type": "number",
+          "description": "Total coins held."
+        },
+        "onlineWins": {
+          "type": "number",
+          "description": "Online victories count."
+        },
+        "onlineRaces": {
+          "type": "number",
+          "description": "Online races played."
+        },
+        "onlinePoints": {
+          "type": "number",
+          "description": "Computed online ranking points."
+        },
+        "score": {
+          "type": "number",
+          "description": "Overall computed ranking score."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "isPublic",
+        "username",
+        "flagId",
+        "trophiesCount",
+        "totalTrophies",
+        "bestTimeMs",
+        "currentLevel",
+        "highestLevel",
+        "driverLevel",
+        "totalStars",
+        "coins",
+        "onlineWins",
+        "onlineRaces",
+        "onlinePoints",
+        "score",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/saves/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerCloudSave"
+      },
+      "description": "Private Google Cloud save per verified authenticated user (strictly owner read/write)."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public non-PII leaderboard entries written only by their verified owner."
+    }
+  }
+}

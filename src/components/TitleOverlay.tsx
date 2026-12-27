@@ -27,6 +27,9 @@ import {
   CircleDot,
   MoveHorizontal,
   X,
+  BarChart3,
+  Cloud,
+  Coins,
 } from 'lucide-react';
 import {
   CAR_CATALOG,
@@ -73,6 +76,9 @@ interface TitleOverlayProps {
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenTrophies: () => void;
+  onOpenLeaderboard: () => void;
+  onOpenCloudSave: () => void;
+  cloudConnected: boolean;
   onUpdateUsername: (name: string) => void;
   onBuyOrEquipCar: (carId: string) => void;
   onBuyOrEquipCharacter: (characterId: string) => void;
@@ -132,6 +138,9 @@ export function TitleOverlay({
   onToggleMute,
   onOpenSettings,
   onOpenTrophies,
+  onOpenLeaderboard,
+  onOpenCloudSave,
+  cloudConnected,
   onUpdateUsername,
   onBuyOrEquipCar,
   onBuyOrEquipCharacter,
@@ -328,8 +337,23 @@ export function TitleOverlay({
             </div>
           </div>
 
-          {/* Utility Buttons (Trophées + Boutique + Audio + Prominent Top Paramètres) */}
+          {/* Utility Buttons (Classement + Trophées + Google + Boutique + Audio + Paramètres) */}
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              data-testid="top-leaderboard-btn"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenLeaderboard();
+              }}
+              aria-label="Ouvrir le classement des utilisateurs"
+              title="Classement"
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg border border-emerald-400/55 bg-emerald-500/15 hover:bg-emerald-500/25 active:scale-95 text-emerald-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span className="hidden md:inline text-[9px] font-black uppercase tracking-tight">Rang</span>
+            </button>
             <button
               type="button"
               data-testid="top-trophies-btn"
@@ -339,13 +363,34 @@ export function TitleOverlay({
                 onOpenTrophies();
               }}
               aria-label="Ouvrir les trophées et succès"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-yellow-400/55 bg-yellow-500/15 hover:bg-yellow-500/25 active:scale-95 text-yellow-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg border border-yellow-400/55 bg-yellow-500/15 hover:bg-yellow-500/25 active:scale-95 text-yellow-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span className="hidden sm:inline text-[9px] font-black uppercase tracking-tight">Trophées</span>
               <span className="text-[9px] font-black tabular-nums text-amber-300">
                 {profile.unlockedTrophyIds.length}/{TROPHY_CATALOG.length}
               </span>
+            </button>
+            <button
+              type="button"
+              data-testid="top-cloud-save-btn"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenCloudSave();
+              }}
+              aria-label="Sauvegarde Google"
+              title={cloudConnected ? 'Sauvegarde Google connectée' : 'Connecter Sauvegarde Google'}
+              className={`relative flex items-center gap-1 px-1.5 py-1 rounded-lg border active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                cloudConnected
+                  ? 'border-emerald-400/65 bg-emerald-500/20 text-emerald-200'
+                  : 'border-sky-400/50 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200'
+              }`}
+            >
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden lg:inline text-[9px] font-black uppercase tracking-tight">Google</span>
+              {cloudConnected && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              )}
             </button>
             <button
               type="button"
@@ -357,10 +402,10 @@ export function TitleOverlay({
                 onChangeHubTab('garage');
               }}
               aria-label="Ouvrir la boutique"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 text-amber-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
-              <span className="text-[9px] font-black uppercase tracking-tight">Boutique</span>
+              <span className="hidden sm:inline text-[9px] font-black uppercase tracking-tight">Boutique</span>
             </button>
             <PWAInstallButton />
             <button
@@ -384,7 +429,7 @@ export function TitleOverlay({
                 onOpenSettings();
               }}
               aria-label="Paramètres"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg border border-cyan-400/55 bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 text-cyan-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg border border-cyan-400/55 bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 text-cyan-200 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Settings className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[9px] font-black uppercase tracking-tight">Param.</span>
@@ -619,8 +664,8 @@ export function TitleOverlay({
                   </button>
                 </div>
 
-                {/* 3-Column Mode Cards with kinetic motion design */}
-                <div className="grid grid-cols-3 gap-1.5">
+                {/* 4-Column Mode Cards: Solo | En Ligne | Chrono | Drive */}
+                <div className="grid grid-cols-4 gap-1.5">
                   <button
                     type="button"
                     onClick={() => onStartRace('solo')}
@@ -633,10 +678,10 @@ export function TitleOverlay({
                       <Route className="w-3.5 h-3.5 text-cyan-300 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:scale-110" />
                     </div>
                     <div>
-                      <div className="text-[12px] font-black italic uppercase text-white leading-tight truncate">
+                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
                         Campagne
                       </div>
-                      <div className="text-[9px] font-semibold text-slate-300 truncate tabular-nums">
+                      <div className="text-[8.5px] font-semibold text-slate-300 truncate tabular-nums">
                         Niv. {profile.currentLevel} · 8 Pilotes
                       </div>
                     </div>
@@ -661,7 +706,7 @@ export function TitleOverlay({
                           navigatorOnline ? 'text-emerald-300' : 'text-rose-300'
                         }`}
                       >
-                        {navigatorOnline ? 'En direct · ∞' : 'Hors ligne'}
+                        {navigatorOnline ? 'Live · ∞' : 'Hors ligne'}
                       </span>
                       {navigatorOnline ? (
                         <Users className="w-3.5 h-3.5 text-emerald-300 shrink-0 transition-transform duration-200 group-hover:scale-110" />
@@ -670,11 +715,11 @@ export function TitleOverlay({
                       )}
                     </div>
                     <div>
-                      <div className="text-[12px] font-black italic uppercase text-white leading-tight truncate">
+                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
                         En Ligne
                       </div>
-                      <div className="text-[9px] font-semibold text-slate-300 truncate tabular-nums">
-                        {navigatorOnline ? 'Salon ∞ · 1–5 min' : 'Internet requis'}
+                      <div className="text-[8.5px] font-semibold text-slate-300 truncate tabular-nums">
+                        {navigatorOnline ? 'Arrivée 5,6 km' : 'Internet requis'}
                       </div>
                     </div>
                   </button>
@@ -691,11 +736,33 @@ export function TitleOverlay({
                       <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0 transition-transform duration-200 group-hover:rotate-12 group-hover:scale-110" />
                     </div>
                     <div>
-                      <div className="text-[12px] font-black italic uppercase text-white leading-tight truncate">
+                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
                         Défi Chrono
                       </div>
-                      <div className="text-[9px] font-semibold text-slate-300 truncate">
-                        Contre-la-montre
+                      <div className="text-[8.5px] font-semibold text-slate-300 truncate">
+                        Record
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="mode-drive-btn"
+                    onClick={() => onStartRace('drive')}
+                    className="group mode-card-motion mode-card-motion-delay-3 p-2 rounded-xl bg-gradient-to-br from-[#172133]/96 via-[#231d10]/96 to-[#3b2c0a]/95 hover:to-[#523d0d] border border-yellow-400/55 hover:border-yellow-300 text-left flex flex-col justify-between gap-1.5 shadow-lg cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-[0.14em] text-yellow-300">
+                        Gains
+                      </span>
+                      <Coins className="w-3.5 h-3.5 text-yellow-300 shrink-0 transition-transform duration-200 group-hover:scale-110" />
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
+                        Drive
+                      </div>
+                      <div className="text-[8.5px] font-semibold text-yellow-200/90 truncate">
+                        Gains pièces
                       </div>
                     </div>
                   </button>

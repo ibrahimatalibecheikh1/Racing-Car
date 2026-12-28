@@ -16,12 +16,13 @@ import {
   Car,
   Gauge,
   MessageCircle,
-  CheckCircle2,
   X,
 } from 'lucide-react';
 import type { CameraView, ControlMode, SpeedUnit } from '../game/settings';
 import type { GameMode } from '../game/profile';
+import { WEATHER_SPECS, type WeatherId } from '../game/weather';
 import { QUICK_CHAT_PHRASES } from '../shared/multiplayerTypes';
+import { WeatherIcon } from './WeatherIcon';
 
 export interface OnlineChatBubble {
   id: string;
@@ -71,7 +72,7 @@ interface RaceHudProps {
   onDropSpike: () => void;
   onlineChatMessages?: OnlineChatBubble[];
   onSendQuickChat?: (phraseIndex: number) => void;
-  onFinishDrive?: () => void;
+  weatherId?: WeatherId;
 }
 
 export function RaceHud({
@@ -94,7 +95,7 @@ export function RaceHud({
   onDropSpike,
   onlineChatMessages = [],
   onSendQuickChat,
-  onFinishDrive,
+  weatherId = 'sunny',
 }: RaceHudProps) {
   const [leftHeld, setLeftHeld] = useState(false);
   const [rightHeld, setRightHeld] = useState(false);
@@ -199,7 +200,7 @@ export function RaceHud({
         <div className="flex items-center gap-2">
           <div className="hud-skew-left bg-[#0c1526]/88 border-l-2 border-cyan-400 px-3 py-1 shadow-lg flex items-baseline gap-1.5">
             <span className="text-[8px] font-black tracking-widest uppercase text-cyan-300">
-              {mode === 'drive' ? 'DRIVE' : mode === 'timetrial' ? 'CHRONO' : 'POS'}
+              {mode === 'timetrial' ? 'CHRONO' : 'POS'}
             </span>
             <span
               ref={(el) => {
@@ -208,7 +209,7 @@ export function RaceHud({
               data-testid="hud-position"
               className="text-[22px] font-black italic leading-none text-white tabular-nums"
             >
-              {mode === 'drive' ? '∞' : mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
+              {mode === 'timetrial' ? '1' : mode === 'online' ? '1' : '6'}
             </span>
             <span
               ref={(el) => {
@@ -216,18 +217,14 @@ export function RaceHud({
               }}
               className="text-xs font-bold italic text-cyan-300/90 tabular-nums"
             >
-              {mode === 'drive' ? 'm' : `/${mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}`}
+              {`/${mode === 'timetrial' ? '1' : mode === 'online' ? '2' : '8'}`}
             </span>
           </div>
 
           <div className="hidden sm:flex flex-col gap-0.5 w-[108px]">
             <div className="flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-amber-300">
               <span>
-                {mode === 'online' && onlineRoomCode
-                  ? onlineRoomCode
-                  : mode === 'drive'
-                  ? 'PIÈCES ∞'
-                  : `NIV.${level}`}
+                {mode === 'online' && onlineRoomCode ? onlineRoomCode : `NIV.${level}`}
               </span>
               <span
                 ref={(el) => {
@@ -289,21 +286,15 @@ export function RaceHud({
             </span>
           </div>
 
-          {mode === 'drive' && onFinishDrive && (
-            <button
-              type="button"
-              data-testid="drive-finish-btn"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onFinishDrive();
-              }}
-              className="h-7 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-200 flex items-center gap-1 text-[9.5px] font-black uppercase tracking-wider cursor-pointer shadow"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Encaisser</span>
-            </button>
-          )}
+          <div
+            data-testid="hud-weather-badge"
+            title={`Météo : ${WEATHER_SPECS[weatherId].label}`}
+            className="hidden sm:flex items-center gap-1 px-2 py-0.5 rounded bg-[#0c1526]/85 border border-white/20 text-[9px] font-black uppercase tracking-wider"
+            style={{ color: WEATHER_SPECS[weatherId].accentCss }}
+          >
+            <WeatherIcon mode={weatherId} className="w-3 h-3 shrink-0" />
+            <span>{WEATHER_SPECS[weatherId].shortLabel}</span>
+          </div>
 
           {mode === 'online' && onSendQuickChat && (
             <button
@@ -742,35 +733,33 @@ export function RaceHud({
 
         {/* RIGHT SIDE: Small Round Pointe (Rear Spike) + Nitro + Side Accélérer */}
         <div className="pointer-events-auto flex items-end gap-2 touch-none">
-          {/* Small Round Rear Spike Button ("Pointe") — hidden in peaceful Drive mode */}
-          {mode !== 'drive' && (
-            <button
+          {/* Small Round Rear Spike Button ("Pointe") */}
+          <button
+            ref={(el) => {
+              hudRefs.current.spikeBtn = el;
+            }}
+            type="button"
+            data-testid="spike-btn"
+            tabIndex={-1}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onDropSpike();
+            }}
+            aria-label="Lancer une pointe à l’arrière pour crever les pneus adverses"
+            title="Pointe arrière (crever pneus adverses)"
+            className="btn-spike-solid relative w-12 h-12 rounded-full flex flex-col items-center justify-center active:scale-90 transition-transform cursor-pointer shrink-0"
+          >
+            <Crosshair className="w-5 h-5" />
+            <span
               ref={(el) => {
-                hudRefs.current.spikeBtn = el;
+                hudRefs.current.spikeAmmoText = el;
               }}
-              type="button"
-              data-testid="spike-btn"
-              tabIndex={-1}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                onDropSpike();
-              }}
-              aria-label="Lancer une pointe à l’arrière pour crever les pneus adverses"
-              title="Pointe arrière (crever pneus adverses)"
-              className="btn-spike-solid relative w-12 h-12 rounded-full flex flex-col items-center justify-center active:scale-90 transition-transform cursor-pointer shrink-0"
+              data-testid="spike-ammo-count"
+              className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 border border-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums"
             >
-              <Crosshair className="w-5 h-5" />
-              <span
-                ref={(el) => {
-                  hudRefs.current.spikeAmmoText = el;
-                }}
-                data-testid="spike-ammo-count"
-                className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 border border-white text-[10px] font-black flex items-center justify-center leading-none tabular-nums"
-              >
-                3
-              </span>
-            </button>
-          )}
+              3
+            </span>
+          </button>
 
           {/* Nitro Button (Right side in solo/timetrial only — moved left in online) */}
           {mode !== 'online' && (

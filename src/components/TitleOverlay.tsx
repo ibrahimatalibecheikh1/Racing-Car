@@ -29,7 +29,6 @@ import {
   X,
   BarChart3,
   Cloud,
-  Coins,
 } from 'lucide-react';
 import {
   CAR_CATALOG,
@@ -55,6 +54,13 @@ import { formatRaceTime } from '../game/raceEngine';
 import { OnlineLobbyPanel } from './OnlineLobbyPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 import { TROPHY_CATALOG } from '../game/trophies';
+import {
+  WEATHER_MODES,
+  WEATHER_SPECS,
+  type WeatherId,
+  type WeatherMode,
+} from '../game/weather';
+import { WeatherIcon } from './WeatherIcon';
 import type { RoomDurationMinutes, RoomStatePayload } from '../shared/multiplayerTypes';
 
 export type HubTab = 'race' | 'garage';
@@ -96,6 +102,9 @@ interface TitleOverlayProps {
   matchmakingWaitingCount: number;
   controlMode: ControlMode;
   onChangeControlMode: (mode: ControlMode) => void;
+  weatherMode: WeatherMode;
+  activeWeatherId: WeatherId;
+  onChangeWeatherMode: (mode: WeatherMode) => void;
   onOpenOnline: () => void;
   onCloseOnline: () => void;
   onCreateOnlineRoom: (duration: RoomDurationMinutes, trackIndex: number) => void;
@@ -158,6 +167,9 @@ export function TitleOverlay({
   matchmakingWaitingCount,
   controlMode,
   onChangeControlMode,
+  weatherMode,
+  activeWeatherId,
+  onChangeWeatherMode,
   onOpenOnline,
   onCloseOnline,
   onCreateOnlineRoom,
@@ -173,6 +185,7 @@ export function TitleOverlay({
   const [garageTab, setGarageTab] = useState<GarageSubTab>('buy');
   const [showChallenges, setShowChallenges] = useState(false);
   const [showPilotageModal, setShowPilotageModal] = useState(false);
+  const [showWeatherMenu, setShowWeatherMenu] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(profile.username);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -456,38 +469,102 @@ export function TitleOverlay({
               )}
             </div>
 
-            {equippedDriver && (
-              <button
-                type="button"
-                data-testid="active-driver-chip"
-                onClick={() => setShowPilotageModal(true)}
-                className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#070d1c]/90 border border-amber-400/45 hover:border-amber-300 text-left cursor-pointer shadow-lg transition-colors"
-              >
-                <div
-                  className="w-8 h-8 rounded-lg overflow-hidden border shrink-0 bg-slate-900"
-                  style={{ borderColor: equippedDriver.accentCss }}
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Compact Live Weather Selector */}
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid="title-weather-btn"
+                  onClick={() => setShowWeatherMenu((v) => !v)}
+                  aria-label="Choisir la météo"
+                  title={`Météo : ${weatherMode === 'auto' ? `Auto (${WEATHER_SPECS[activeWeatherId].label})` : WEATHER_SPECS[activeWeatherId].label}`}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#070d1c]/90 border border-white/20 hover:border-cyan-300/70 text-white cursor-pointer shadow-lg transition-colors"
                 >
-                  {!failedPortraits[equippedDriver.id] ? (
-                    <img
-                      src={equippedDriver.portraitUrl}
-                      alt={equippedDriver.name}
-                      onError={() =>
-                        setFailedPortraits((prev) => ({ ...prev, [equippedDriver.id]: true }))
-                      }
-                      className="w-full h-full object-cover object-top"
-                    />
-                  ) : (
-                    <span className="text-[10px] font-black text-white flex items-center justify-center w-full h-full">
-                      {equippedDriver.name.slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
-                </div>
-                <div className="leading-tight hidden sm:block">
-                  <div className="text-[9px] font-black uppercase text-amber-300">Pilote actif</div>
-                  <div className="text-[11px] font-extrabold text-white">{equippedDriver.name}</div>
-                </div>
-              </button>
-            )}
+                  <span style={{ color: WEATHER_SPECS[activeWeatherId].accentCss }}>
+                    <WeatherIcon mode={activeWeatherId} className="w-4 h-4 shrink-0" />
+                  </span>
+                  <div className="leading-tight text-left hidden sm:block">
+                    <div className="text-[8px] font-black uppercase tracking-wider text-slate-400">
+                      {weatherMode === 'auto' ? 'Météo Auto' : 'Météo'}
+                    </div>
+                    <div
+                      className="text-[10.5px] font-extrabold leading-none"
+                      style={{ color: WEATHER_SPECS[activeWeatherId].accentCss }}
+                    >
+                      {WEATHER_SPECS[activeWeatherId].shortLabel}
+                    </div>
+                  </div>
+                </button>
+
+                {showWeatherMenu && (
+                  <div
+                    data-testid="title-weather-menu"
+                    className="absolute right-0 top-full mt-1.5 z-50 p-1.5 rounded-xl bg-[#091224]/96 border border-cyan-400/45 shadow-2xl grid grid-cols-4 sm:grid-cols-7 gap-1 min-w-[236px] sm:min-w-[392px]"
+                  >
+                    {WEATHER_MODES.map((opt) => {
+                      const active = weatherMode === opt.id;
+                      const accent = opt.id === 'auto' ? '#38bdf8' : WEATHER_SPECS[opt.id].accentCss;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`title-weather-opt-${opt.id}`}
+                          onClick={() => {
+                            onChangeWeatherMode(opt.id);
+                            setShowWeatherMenu(false);
+                          }}
+                          className={`px-1.5 py-1.5 rounded-lg border text-center flex flex-col items-center gap-0.5 cursor-pointer transition-all active:scale-95 ${
+                            active
+                              ? 'border-cyan-300 bg-cyan-500/25 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <span style={{ color: active ? accent : undefined }}>
+                            <WeatherIcon mode={opt.id} className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="text-[8.5px] font-bold leading-none whitespace-nowrap">
+                            {opt.shortLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {equippedDriver && (
+                <button
+                  type="button"
+                  data-testid="active-driver-chip"
+                  onClick={() => setShowPilotageModal(true)}
+                  className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#070d1c]/90 border border-amber-400/45 hover:border-amber-300 text-left cursor-pointer shadow-lg transition-colors"
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg overflow-hidden border shrink-0 bg-slate-900"
+                    style={{ borderColor: equippedDriver.accentCss }}
+                  >
+                    {!failedPortraits[equippedDriver.id] ? (
+                      <img
+                        src={equippedDriver.portraitUrl}
+                        alt={equippedDriver.name}
+                        onError={() =>
+                          setFailedPortraits((prev) => ({ ...prev, [equippedDriver.id]: true }))
+                        }
+                        className="w-full h-full object-cover object-top"
+                      />
+                    ) : (
+                      <span className="text-[10px] font-black text-white flex items-center justify-center w-full h-full">
+                        {equippedDriver.name.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="leading-tight hidden sm:block">
+                    <div className="text-[9px] font-black uppercase text-amber-300">Pilote actif</div>
+                    <div className="text-[11px] font-extrabold text-white">{equippedDriver.name}</div>
+                  </div>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -664,8 +741,8 @@ export function TitleOverlay({
                   </button>
                 </div>
 
-                {/* 4-Column Mode Cards: Solo | En Ligne | Chrono | Drive */}
-                <div className="grid grid-cols-4 gap-1.5">
+                {/* 3-Column Mode Cards: Solo | En Ligne | Défi Chrono */}
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={() => onStartRace('solo')}
@@ -741,28 +818,6 @@ export function TitleOverlay({
                       </div>
                       <div className="text-[8.5px] font-semibold text-slate-300 truncate">
                         Record
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="mode-drive-btn"
-                    onClick={() => onStartRace('drive')}
-                    className="group mode-card-motion mode-card-motion-delay-3 p-2 rounded-xl bg-gradient-to-br from-[#172133]/96 via-[#231d10]/96 to-[#3b2c0a]/95 hover:to-[#523d0d] border border-yellow-400/55 hover:border-yellow-300 text-left flex flex-col justify-between gap-1.5 shadow-lg cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-[9px] font-black uppercase tracking-[0.14em] text-yellow-300">
-                        Gains
-                      </span>
-                      <Coins className="w-3.5 h-3.5 text-yellow-300 shrink-0 transition-transform duration-200 group-hover:scale-110" />
-                    </div>
-                    <div>
-                      <div className="text-[11px] font-black italic uppercase text-white leading-tight truncate">
-                        Drive
-                      </div>
-                      <div className="text-[8.5px] font-semibold text-yellow-200/90 truncate">
-                        Gains pièces
                       </div>
                     </div>
                   </button>

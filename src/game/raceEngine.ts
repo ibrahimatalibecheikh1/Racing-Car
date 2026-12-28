@@ -214,8 +214,6 @@ export interface RaceWorldState {
   bombCooldown: number;
   bombsHit: number;
   coinsCollected: number;
-  driveDistanceMeters?: number;
-  driveCoinCursorMeters?: number;
   onlineLocalCrossedFinish?: boolean;
   flightUsedInRace: boolean;
   currentRoadZone: RoadZoneType;
@@ -296,54 +294,8 @@ function generateTrackItems(seed: number, mode: GameMode, level: number): TrackI
   let nextId = 1;
   const lanes = [-5.4, -1.8, 1.8, 5.4];
 
-  const stepMeters = mode === 'drive' ? 26 : Math.max(34, 48 - Math.floor((level - 1) * 0.8));
-  const maxItemS =
-    mode === 'online' || mode === 'drive' ? ONLINE_MAX_TRACK_LENGTH - 150 : TRACK_LENGTH - 110;
-
-  if (mode === 'drive') {
-    for (let s = 54; s < maxItemS; s += stepMeters) {
-      const laneIdx = Math.floor(rand() * lanes.length);
-      const laneX = lanes[laneIdx];
-      const roll = rand();
-
-      if (roll < 0.08) {
-        items.push({ id: nextId++, kind: 'volant', s, laneX, collected: false });
-      } else if (roll < 0.24) {
-        items.push({
-          id: nextId++,
-          kind: rand() < 0.6 ? 'speed_pad' : 'nitro_pad',
-          s,
-          laneX,
-          collected: false,
-        });
-      } else {
-        const count = 3 + Math.floor(rand() * 2);
-        for (let c = 0; c < count; c++) {
-          items.push({
-            id: nextId++,
-            kind: 'coin',
-            s: s + c * 7.5,
-            laneX,
-            collected: false,
-          });
-        }
-        // Extra bonus parallel coin line sometimes
-        if (roll > 0.72) {
-          const altLane = lanes[(laneIdx + 2) % lanes.length];
-          for (let c = 0; c < 2; c++) {
-            items.push({
-              id: nextId++,
-              kind: 'coin',
-              s: s + 4 + c * 8,
-              laneX: altLane,
-              collected: false,
-            });
-          }
-        }
-      }
-    }
-    return items;
-  }
+  const stepMeters = Math.max(34, 48 - Math.floor((level - 1) * 0.8));
+  const maxItemS = mode === 'online' ? ONLINE_MAX_TRACK_LENGTH - 150 : TRACK_LENGTH - 110;
 
   for (let s = 68; s < maxItemS; s += stepMeters) {
     const laneIdx = Math.floor(rand() * lanes.length);
@@ -539,7 +491,7 @@ export function createInitialRaceState(
     };
 
     rivals =
-      mode === 'timetrial' || mode === 'drive'
+      mode === 'timetrial'
         ? []
         : SOLO_ROSTER.map((r, idx) => {
             const scaledBaseKmh = r.baseKmh + diff.rivalSpeedBonusKmh;
@@ -588,12 +540,7 @@ export function createInitialRaceState(
     mode,
     level,
     onlineTerrainIndex: mode === 'online' ? Math.max(0, Math.floor(options.terrainIndex ?? 0)) : undefined,
-    tierLabel:
-      mode === 'online'
-        ? 'Amis En Ligne'
-        : mode === 'drive'
-        ? 'Drive Libre'
-        : diff.tierLabel,
+    tierLabel: mode === 'online' ? 'Amis En Ligne' : diff.tierLabel,
     challengeId,
     elapsedMs: 0,
     onlineDurationMs,
@@ -635,8 +582,6 @@ export function createInitialRaceState(
     bombCooldown: 0,
     bombsHit: 0,
     coinsCollected: 0,
-    driveDistanceMeters: 0,
-    driveCoinCursorMeters: 0,
     onlineLocalCrossedFinish: false,
     flightUsedInRace: false,
     currentRoadZone: getRoadZoneAt(playerRacer.s),
@@ -957,25 +902,6 @@ export function stepRaceSimulation(
     player.laneX += player.lateralVel * dt;
     const stepForwardMeters = player.speedMps * dt;
     player.s += stepForwardMeters;
-
-    if (state.mode === 'drive') {
-      const nextDist = (state.driveDistanceMeters ?? 0) + stepForwardMeters;
-      state.driveDistanceMeters = nextDist;
-      const nextCursor = (state.driveCoinCursorMeters ?? 0) + stepForwardMeters;
-      if (nextCursor >= 40) {
-        const bonusCoins = Math.floor(nextCursor / 40);
-        state.coinsCollected += bonusCoins;
-        state.driveCoinCursorMeters = nextCursor - bonusCoins * 40;
-      } else {
-        state.driveCoinCursorMeters = nextCursor;
-      }
-      if (player.s >= ONLINE_MAX_TRACK_LENGTH - 320) {
-        player.s = 22;
-        for (const item of state.trackItems) {
-          item.collected = false;
-        }
-      }
-    }
 
     // Rear spike ("Pointe") drop to puncture rival tires
     if (input.dropSpikeJustPressed && state.spikeAmmo > 0 && state.spikeCooldown <= 0) {
@@ -1465,8 +1391,8 @@ export function stepRaceSimulation(
     });
   }
 
-  // Check finish line (offline solo & timetrial only; online finishes at server finish-line; drive is endless)
-  if (state.mode !== 'online' && state.mode !== 'drive' && player.s >= TRACK_LENGTH) {
+  // Check finish line (offline solo & timetrial only; online finishes at server finish-line)
+  if (state.mode !== 'online' && player.s >= TRACK_LENGTH) {
     const finishTimeMs = Math.round(state.elapsedMs);
     const isNewBest = state.bestTimeMs === null || finishTimeMs < state.bestTimeMs;
     const nextBest = isNewBest ? finishTimeMs : state.bestTimeMs;
@@ -1762,42 +1688,5 @@ export function finalizeOnlineRaceState(
 
   state.finishSnapshot = snap;
   state.playerPosition = position;
-  return snap;
-}
-
-export function finalizeDriveSession(state: RaceWorldState): RaceSnapshot {
-  state.phase = 'gameover';
-  state.isBoosting = false;
-  const distMeters = Math.max(0, Math.round(state.driveDistanceMeters ?? state.racers[state.playerIndex].s));
-  const bonusCoins = Math.floor(distMeters / 250) * 20;
-  const totalRewardCoins = Math.max(0, state.coinsCollected + bonusCoins);
-  const expEarned = Math.min(200, Math.max(10, Math.round(distMeters / 120) * 5 + 15));
-  const terrain = getTerrainForLevel(state.level);
-
-  const snap: RaceSnapshot = {
-    mode: 'drive',
-    level: state.level,
-    terrainIndex: terrain.index,
-    terrainCountry: terrain.country,
-    tierLabel: 'Drive Libre',
-    levelPassed: true,
-    starsEarned: 0,
-    challengeId: null,
-    challengePassed: false,
-    position: 1,
-    totalRacers: 1,
-    finishTimeMs: Math.max(0, Math.round(state.elapsedMs)),
-    topSpeedKmh: Math.round(state.topSpeedKmh),
-    overtakes: 0,
-    coinsCollected: state.coinsCollected,
-    rewardCoins: totalRewardCoins,
-    rewardDiamonds: Math.floor(distMeters / 2000),
-    expEarned,
-    bombsHit: 0,
-    isNewBest: false,
-    bestTimeMs: state.bestTimeMs,
-  };
-
-  state.finishSnapshot = snap;
   return snap;
 }

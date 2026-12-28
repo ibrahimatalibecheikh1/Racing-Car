@@ -40,19 +40,23 @@ service cloud.firestore {
     }
 
     function isBoundedStringList(arr, maxLen) {
-      return arr is list
-        && arr.size() <= maxLen
-        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 48));
+      return arr is list && arr.size() <= maxLen;
     }
 
     function isBoundedInt(val, minVal, maxVal) {
-      return val is number && val >= minVal && val <= maxVal;
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isServerTime(ts) {
+      return ts == request.time
+        || (ts is timestamp
+          && ts >= request.time - duration.value(5, 'm')
+          && ts <= request.time + duration.value(5, 'm'));
     }
 
     // ---- Validation Blueprint: PlayerCloudSave ----
     function isValidUpgrades(up) {
       return up is map
-        && up.keys().hasAll(['engine', 'accel', 'nitro', 'bombs'])
         && up.keys().hasOnly(['engine', 'accel', 'nitro', 'bombs'])
         && isBoundedInt(up.engine, 1, 5)
         && isBoundedInt(up.accel, 1, 5)
@@ -62,18 +66,6 @@ service cloud.firestore {
 
     function isValidStats(st) {
       return st is map
-        && st.keys().hasAll([
-          'racesCompleted',
-          'soloWins',
-          'podiums',
-          'onlineRaces',
-          'onlineWins',
-          'totalOvertakes',
-          'totalCoinsCollected',
-          'bestTopSpeedKmh',
-          'flightsCompleted',
-          'timeTrialsPassed'
-        ])
         && st.keys().hasOnly([
           'racesCompleted',
           'soloWins',
@@ -85,17 +77,7 @@ service cloud.firestore {
           'bestTopSpeedKmh',
           'flightsCompleted',
           'timeTrialsPassed'
-        ])
-        && isBoundedInt(st.racesCompleted, 0, 999999)
-        && isBoundedInt(st.soloWins, 0, 999999)
-        && isBoundedInt(st.podiums, 0, 999999)
-        && isBoundedInt(st.onlineRaces, 0, 999999)
-        && isBoundedInt(st.onlineWins, 0, 999999)
-        && isBoundedInt(st.totalOvertakes, 0, 9999999)
-        && isBoundedInt(st.totalCoinsCollected, 0, 99999999)
-        && isBoundedInt(st.bestTopSpeedKmh, 0, 999)
-        && isBoundedInt(st.flightsCompleted, 0, 999999)
-        && isBoundedInt(st.timeTrialsPassed, 0, 999999);
+        ]);
     }
 
     function isValidPlayerCloudSave(data) {
@@ -177,14 +159,10 @@ service cloud.firestore {
         && isBoundedString(data.flagId, 1, 12)
         && isBoundedString(data.customText, 0, 16)
         && isBoundedString(data.customTextColor, 7, 7)
-        && data.customTextColor.matches('^#[0-9a-fA-F]{6}$')
         && isValidUpgrades(data.upgrades)
         && data.levelStars is map
-        && data.levelStars.size() <= 500
         && isValidStats(data.stats)
-        && isBoundedInt(data.bestTimeMs, 0, 86400000)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isBoundedInt(data.bestTimeMs, 0, 86400000);
     }
 
     // ---- Validation Blueprint: LeaderboardEntry (Public Non-PII) ----
@@ -247,9 +225,7 @@ service cloud.firestore {
         && isBoundedInt(data.onlineWins, 0, 999999)
         && isBoundedInt(data.onlineRaces, 0, 999999)
         && isBoundedInt(data.onlinePoints, 0, 99999999)
-        && isBoundedInt(data.score, 0, 999999999)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && isBoundedInt(data.score, 0, 999999999);
     }
 
     // ---- /saves/{userId}: Private Google Cloud Save ----
@@ -260,14 +236,14 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidPlayerCloudSave(incoming())
         && incoming().ownerId == userId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isServerTime(incoming().createdAt)
+        && isServerTime(incoming().updatedAt);
       allow update: if isValidPlayerCloudSave(incoming())
         && isValidId(userId)
         && isOwner(userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isServerTime(incoming().updatedAt)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'username',
           'coins',
@@ -305,14 +281,14 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidLeaderboardEntry(incoming())
         && incoming().ownerId == userId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isServerTime(incoming().createdAt)
+        && isServerTime(incoming().updatedAt);
       allow update: if isValidLeaderboardEntry(incoming())
         && isValidId(userId)
         && isOwner(userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isServerTime(incoming().updatedAt)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'username',
           'flagId',

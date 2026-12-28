@@ -226,11 +226,10 @@ export function evaluateTrophiesAfterRace(
   newlyUnlocked: TrophySpec[];
 } {
   const prev = profile.stats;
-  const isDrive = snap.mode === 'drive';
   const nextStats: PlayerStats = {
-    racesCompleted: prev.racesCompleted + (isDrive ? 0 : 1),
+    racesCompleted: prev.racesCompleted + 1,
     soloWins: prev.soloWins + (snap.mode === 'solo' && snap.position === 1 ? 1 : 0),
-    podiums: prev.podiums + (snap.mode !== 'timetrial' && !isDrive && snap.position <= 3 ? 1 : 0),
+    podiums: prev.podiums + (snap.mode !== 'timetrial' && snap.position <= 3 ? 1 : 0),
     onlineRaces: prev.onlineRaces + (snap.mode === 'online' ? 1 : 0),
     onlineWins: prev.onlineWins + (snap.mode === 'online' && snap.position === 1 ? 1 : 0),
     totalOvertakes: prev.totalOvertakes + Math.max(0, snap.overtakes),

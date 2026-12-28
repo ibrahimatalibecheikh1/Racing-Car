@@ -1069,71 +1069,66 @@ test('settings sanitization validates resolutionMode and graphicsQuality and ada
   assert.ok(autoLow < autoHigh);
 });
 
-test('drive mode spawns zero rivals or obstacles, awards distance coins, and banks without inflating solo race counts', async () => {
-  const { finalizeDriveSession } = await import('./raceEngine');
-  const { evaluateTrophiesAfterRace } = await import('./trophies');
-  const { sanitizeProfile } = await import('./profile');
+test('weather presets cover all 6 conditions, auto-weather adapts per terrain, and settings sanitize weatherMode', async () => {
+  const {
+    WEATHER_MODES,
+    WEATHER_SPECS,
+    getNextWeatherMode,
+    getWeatherParticleCount,
+    isWeatherId,
+    isWeatherMode,
+    resolveActiveWeather,
+    resolveAutoWeather,
+  } = await import('./weather');
+  const { DEFAULT_SETTINGS, sanitizeSettings } = await import('./settings');
 
-  const driveState = createInitialRaceState(null, {
-    mode: 'drive',
-    countdownSec: 0,
-    seed: 2027,
-  });
-  driveState.phase = 'playing';
+  assert.equal(DEFAULT_SETTINGS.weatherMode, 'auto');
+  assert.equal(WEATHER_MODES.length, 7);
+  assert.equal(isWeatherMode('auto'), true);
+  assert.equal(isWeatherId('auto'), false);
+  assert.equal(isWeatherId('storm'), true);
+  assert.equal(isWeatherMode('tornado'), false);
 
-  assert.equal(driveState.racers.length, 1, 'drive mode has zero AI rivals');
-  assert.equal(
-    driveState.trackItems.some((it) => it.kind === 'obstacle'),
-    false,
-    'drive mode has zero obstacles'
-  );
-  const coinCount = driveState.trackItems.filter((it) => it.kind === 'coin').length;
-  assert.ok(coinCount >= 50, 'drive mode populates dense coin lines');
-
-  // Clear items so we measure exact distance coin rate (+1 coin per 40m)
-  driveState.trackItems = [];
-  driveState.coinsCollected = 0;
-  driveState.driveDistanceMeters = 0;
-  driveState.driveCoinCursorMeters = 0;
-  driveState.racers[0].speedMps = 80;
-  driveState.racers[0].s = 100;
-
-  for (let i = 0; i < 40; i++) {
-    stepRaceSimulation(driveState, 0.05, {
-      steerAxis: 0,
-      sliderTargetNormalized: null,
-      boostHeld: false,
-      brakeHeld: false,
-    });
+  for (const id of ['sunny', 'rain', 'storm', 'snow', 'fog', 'sandstorm'] as const) {
+    const spec = WEATHER_SPECS[id];
+    assert.ok(spec.label.length > 0);
+    assert.ok(spec.fogDensityMult > 0);
+    if (spec.particleKind === 'none') {
+      assert.equal(getWeatherParticleCount(spec, 'low'), 0);
+      assert.equal(getWeatherParticleCount(spec, 'high'), 0);
+    } else {
+      assert.ok(getWeatherParticleCount(spec, 'low') > 0);
+      assert.ok(getWeatherParticleCount(spec, 'low') < getWeatherParticleCount(spec, 'medium'));
+      assert.ok(getWeatherParticleCount(spec, 'medium') < getWeatherParticleCount(spec, 'high'));
+    }
   }
-  const dist = driveState.driveDistanceMeters ?? 0;
-  assert.ok(dist >= 120, 'car drives smoothly forward in drive mode');
-  assert.equal(driveState.coinsCollected, Math.floor(dist / 40), 'awards +1 coin per 40m driven');
-  assert.equal(driveState.phase, 'playing', 'drive mode does not auto-finish on timeout');
 
-  // Bank Drive rewards and ensure solo counters are untouched
-  driveState.driveDistanceMeters = 2000;
-  driveState.coinsCollected = 150;
-  const snap = finalizeDriveSession(driveState);
-  assert.equal(driveState.phase, 'gameover');
-  assert.equal(snap.mode, 'drive');
-  assert.equal(snap.rewardCoins, 150 + Math.floor(2000 / 250) * 20);
-  assert.equal(snap.rewardDiamonds, 1);
-  assert.ok(snap.expEarned >= 15);
+  // Terrain-appropriate auto weather
+  assert.equal(resolveAutoWeather('afrique-sahara', 2), 'sandstorm');
+  assert.equal(resolveAutoWeather('islande-aurore', 1), 'snow');
+  assert.equal(resolveAutoWeather('ci-abidjan', 1), 'rain');
+  assert.equal(resolveAutoWeather('ci-abidjan', 3), 'storm');
+  assert.equal(resolveAutoWeather('japon-tokyo', 3), 'fog');
+  assert.equal(resolveActiveWeather('snow', 'afrique-sahara', 1), 'snow');
+  assert.equal(resolveActiveWeather('auto', 'islande-aurore', 1), 'snow');
+  assert.equal(resolveActiveWeather('auto', 'afrique-sahara-2', 2), 'sandstorm');
 
-  const baseProfile = sanitizeProfile({
-    coins: 100,
-    stats: {
-      ...DEFAULT_PROFILE.stats,
-      racesCompleted: 3,
-      soloWins: 1,
-      podiums: 2,
-    },
-  });
-  const afterDrive = evaluateTrophiesAfterRace(baseProfile, snap, false);
-  assert.equal(afterDrive.profile.stats.racesCompleted, 3, 'drive does not inflate racesCompleted');
-  assert.equal(afterDrive.profile.stats.soloWins, 1, 'drive does not inflate soloWins');
-  assert.equal(afterDrive.profile.stats.podiums, 2, 'drive does not inflate podiums');
+  // Wet road sheen on rain/storm vs sunny
+  assert.ok(WEATHER_SPECS.rain.roadRoughnessScale < WEATHER_SPECS.sunny.roadRoughnessScale);
+  assert.ok(WEATHER_SPECS.storm.roadRoughnessScale < WEATHER_SPECS.rain.roadRoughnessScale);
+  assert.equal(WEATHER_SPECS.storm.lightning, true);
+  assert.equal(WEATHER_SPECS.sunny.lightning, false);
+
+  // Cycle order wraps cleanly
+  assert.equal(getNextWeatherMode('auto'), 'sunny');
+  assert.equal(getNextWeatherMode('sandstorm'), 'auto');
+
+  // Sanitization rejects invalid weatherMode values
+  assert.equal(sanitizeSettings({ weatherMode: 'storm' }).weatherMode, 'storm');
+  assert.equal(
+    sanitizeSettings({ weatherMode: 'invalid' as never }).weatherMode,
+    'auto'
+  );
 });
 
 test('quick chat exposes exact 6 requested French phrases', async () => {
@@ -1218,6 +1213,58 @@ test('leaderboardTypes sanitizes, computes points/score, sorts all modes, and me
   const merged = mergeLeaderboardLists([rawBNewer], [rawA, rawB]);
   assert.equal(merged.length, 2);
   assert.equal(merged.find((e) => e.id === 'bob')?.onlineWins, 5);
+});
+
+test('cloudSavePayload fingerprint is deterministic and remote merge prefers strictly richer progress', async () => {
+  const { computeSaveFingerprint, shouldApplyRemoteCloudSave } = await import(
+    '../shared/cloudSavePayload'
+  );
+  const { sanitizeProfile } = await import('./profile');
+
+  const p1 = sanitizeProfile({ coins: 1500, ownedCarIds: ['veloce-gt', 'kurogane-r'] });
+  const p1Reordered = sanitizeProfile({ coins: 1500, ownedCarIds: ['kurogane-r', 'veloce-gt'] });
+  const p2 = sanitizeProfile({ coins: 1850, ownedCarIds: ['veloce-gt', 'kurogane-r'] });
+
+  assert.equal(
+    computeSaveFingerprint(p1, 72000),
+    computeSaveFingerprint(p1Reordered, 72000),
+    'array order should not trigger redundant cloud writes'
+  );
+  assert.notEqual(
+    computeSaveFingerprint(p1, 72000),
+    computeSaveFingerprint(p2, 72000),
+    'coin change must invalidate fingerprint for real-time auto-save'
+  );
+  assert.notEqual(
+    computeSaveFingerprint(p1, 72000),
+    computeSaveFingerprint(p1, 71500),
+    'new best time must invalidate fingerprint'
+  );
+
+  assert.equal(
+    shouldApplyRemoteCloudSave(
+      { profile: p1, bestTimeMs: 75000 },
+      { profile: p2, bestTimeMs: 75000 }
+    ),
+    true,
+    'richer remote save should be applied'
+  );
+  assert.equal(
+    shouldApplyRemoteCloudSave(
+      { profile: p2, bestTimeMs: 75000 },
+      { profile: p1, bestTimeMs: 75000 }
+    ),
+    false,
+    'older/poorer remote save must not overwrite local progress'
+  );
+  assert.equal(
+    shouldApplyRemoteCloudSave(
+      { profile: p1, bestTimeMs: 75000 },
+      { profile: p1, bestTimeMs: 71000 }
+    ),
+    true,
+    'faster remote record breaks tie in favor of remote'
+  );
 });
 
 

@@ -1,3 +1,5 @@
+import { isWeatherMode, type WeatherMode } from './weather';
+
 export type SoundtrackMood = 'synthwave' | 'turbo' | 'nocturne';
 export type SteeringSensitivity = 'low' | 'normal' | 'high';
 export type SpeedUnit = 'kmh' | 'mph';
@@ -18,6 +20,7 @@ export interface GameSettings {
   carColorHex: number;
   resolutionMode: ResolutionMode;
   graphicsQuality: GraphicsQuality;
+  weatherMode: WeatherMode;
 }
 
 export const CAR_COLOR_PRESETS: Array<{ id: string; label: string; hex: number; css: string }> = [
@@ -40,6 +43,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   carColorHex: 0xb80e2a,
   resolutionMode: 'auto',
   graphicsQuality: 'auto',
+  weatherMode: 'auto',
 };
 
 const SETTINGS_STORAGE_KEY = 'apex_skyway_settings_v1';
@@ -94,6 +98,10 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
       ? raw.graphicsQuality
       : DEFAULT_SETTINGS.graphicsQuality;
 
+  const validWeather: WeatherMode = isWeatherMode(raw.weatherMode)
+    ? raw.weatherMode
+    : DEFAULT_SETTINGS.weatherMode;
+
   return {
     musicVolume: clamp01(raw.musicVolume, DEFAULT_SETTINGS.musicVolume),
     sfxVolume: clamp01(raw.sfxVolume, DEFAULT_SETTINGS.sfxVolume),
@@ -106,6 +114,7 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
     carColorHex: validColor,
     resolutionMode: validResolution,
     graphicsQuality: validGraphics,
+    weatherMode: validWeather,
   };
 }
 

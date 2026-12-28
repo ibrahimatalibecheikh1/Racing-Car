@@ -13,6 +13,8 @@ import {
   type SteeringSensitivity,
 } from '../game/settings';
 import type { DisplayRenderInfo } from '../game/skywayScene';
+import { WEATHER_MODES, WEATHER_SPECS } from '../game/weather';
+import { WeatherIcon } from './WeatherIcon';
 
 interface SettingsModalProps {
   open: boolean;
@@ -424,27 +426,27 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
           )}
 
           {activeTab === 'display' && (
-            <div key="display" className="animate-panel-rise space-y-2">
+            <div key="display" className="animate-panel-rise space-y-1.5">
               {/* Detected Phone Screen & Live Active Render Resolution */}
-              <div className="px-2.5 py-1.5 rounded-lg bg-[#111a2e] border border-cyan-400/25 flex items-center justify-between gap-2">
+              <div className="px-2.5 py-1 rounded-lg bg-[#111a2e] border border-cyan-400/25 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-6 h-6 rounded-md bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shrink-0">
-                    <Smartphone className="w-3.5 h-3.5" />
+                  <div className="w-5 h-5 rounded-md bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shrink-0">
+                    <Smartphone className="w-3 h-3" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-[10.5px] font-extrabold text-white truncate">
+                  <div className="min-w-0 flex items-baseline gap-2">
+                    <div className="text-[10px] font-extrabold text-white truncate">
                       {renderInfo
-                        ? `Écran ${renderInfo.cssWidth}×${renderInfo.cssHeight} · Rendu ${renderInfo.renderWidth}×${renderInfo.renderHeight}`
-                        : 'Résolution adaptée à votre écran'}
+                        ? `${renderInfo.cssWidth}×${renderInfo.cssHeight} · Rendu ${renderInfo.renderWidth}×${renderInfo.renderHeight}`
+                        : 'Résolution adaptée'}
                     </div>
-                    <div className="text-[9px] text-cyan-200/80 tabular-nums leading-tight">
+                    <div className="hidden sm:block text-[8.5px] text-cyan-200/80 tabular-nums truncate">
                       {renderInfo
-                        ? `Ratio ${renderInfo.pixelRatio}× (écran ${renderInfo.devicePixelRatio}×) · Mode ${TIER_LABEL_FR[renderInfo.effectiveTier]}`
-                        : 'Détection automatique active'}
+                        ? `${renderInfo.pixelRatio}× · ${TIER_LABEL_FR[renderInfo.effectiveTier]}`
+                        : 'Auto actif'}
                     </div>
                   </div>
                 </div>
-                <span className="shrink-0 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[8.5px] font-black uppercase tracking-wider text-emerald-300">
+                <span className="shrink-0 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[8px] font-black uppercase tracking-wider text-emerald-300">
                   {settings.graphicsQuality === 'auto' && settings.resolutionMode === 'auto'
                     ? 'Auto'
                     : 'Manuel'}
@@ -453,15 +455,15 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
 
               {/* Resolution Selector */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10.5px] font-semibold text-slate-300">
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-[10px] font-semibold text-slate-300">
                     Résolution de l’écran
                   </span>
-                  <span className="text-[9px] text-slate-400">
+                  <span className="text-[8.5px] text-slate-400">
                     Adaptée au téléphone
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-5 gap-1">
                   {RESOLUTION_OPTIONS.map((opt) => {
                     const active = settings.resolutionMode === opt.id;
                     return (
@@ -470,16 +472,16 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
                         type="button"
                         data-testid={`settings-res-${opt.id}`}
                         onClick={() => update({ resolutionMode: opt.id })}
-                        className={`py-1.5 px-1 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
+                        className={`py-1 px-1 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
                           active
                             ? 'border-cyan-400 bg-cyan-500/25 text-white shadow-[0_0_12px_rgba(6,182,212,0.3)]'
                             : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
-                        <span className="text-[10px] font-black leading-tight whitespace-nowrap">
+                        <span className="text-[9.5px] font-black leading-tight whitespace-nowrap">
                           {opt.label}
                         </span>
-                        <span className="text-[8.5px] text-slate-400 leading-tight whitespace-nowrap">
+                        <span className="text-[8px] text-slate-400 leading-tight whitespace-nowrap">
                           {opt.hint}
                         </span>
                       </button>
@@ -490,13 +492,13 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
 
               {/* Graphics Quality Selector */}
               <div>
-                <div className="flex items-center gap-1.5 mb-1">
+                <div className="flex items-center gap-1.5 mb-0.5">
                   <Cpu className="w-3 h-3 text-amber-300" />
-                  <span className="text-[10.5px] font-semibold text-slate-300">
+                  <span className="text-[10px] font-semibold text-slate-300">
                     Qualité graphique
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-4 gap-1">
                   {GRAPHICS_OPTIONS.map((opt) => {
                     const active = settings.graphicsQuality === opt.id;
                     return (
@@ -505,16 +507,16 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
                         type="button"
                         data-testid={`settings-gfx-${opt.id}`}
                         onClick={() => update({ graphicsQuality: opt.id })}
-                        className={`py-1.5 px-1.5 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
+                        className={`py-1 px-1.5 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
                           active
                             ? 'border-amber-300 bg-amber-400/20 text-white shadow-[0_0_12px_rgba(251,191,36,0.3)]'
                             : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                         }`}
                       >
-                        <span className="text-[10.5px] font-black leading-tight whitespace-nowrap">
+                        <span className="text-[9.5px] font-black leading-tight whitespace-nowrap">
                           {opt.label}
                         </span>
-                        <span className="text-[8.5px] text-slate-400 leading-tight whitespace-nowrap">
+                        <span className="text-[8px] text-slate-400 leading-tight whitespace-nowrap">
                           {opt.hint}
                         </span>
                       </button>
@@ -523,9 +525,49 @@ export function SettingsModal({ open, settings, renderInfo, onChange, onClose }:
                 </div>
               </div>
 
-              <p className="text-[9.5px] text-slate-400 leading-snug text-center">
-                <strong className="text-cyan-300">Auto</strong> adapte automatiquement la résolution et les graphismes à votre téléphone.
-              </p>
+              {/* Weather Selector */}
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <WeatherIcon mode={settings.weatherMode} className="w-3 h-3 text-cyan-300" />
+                    <span className="text-[10px] font-semibold text-slate-300">
+                      Météo
+                    </span>
+                  </div>
+                  <span className="text-[8.5px] text-cyan-300 font-bold">
+                    {settings.weatherMode === 'auto'
+                      ? 'Auto (selon terrain)'
+                      : WEATHER_SPECS[settings.weatherMode].label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {WEATHER_MODES.map((opt) => {
+                    const active = settings.weatherMode === opt.id;
+                    const accent = opt.id === 'auto' ? '#38bdf8' : WEATHER_SPECS[opt.id].accentCss;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`settings-weather-${opt.id}`}
+                        title={opt.label}
+                        onClick={() => update({ weatherMode: opt.id })}
+                        className={`py-1 px-0.5 rounded-lg border text-center transition-all duration-150 active:scale-95 cursor-pointer flex flex-col items-center gap-0.5 ${
+                          active
+                            ? 'border-cyan-300 bg-cyan-500/20 text-white shadow-[0_0_10px_rgba(56,189,248,0.28)]'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span style={{ color: active ? accent : undefined }}>
+                          <WeatherIcon mode={opt.id} className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="text-[8.5px] font-bold leading-none whitespace-nowrap">
+                          {opt.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 

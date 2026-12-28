@@ -18,7 +18,7 @@ import type { TrophySpec } from '../game/trophies';
 interface StatusModalProps {
   mode: 'paused' | 'gameover';
   snapshot: RaceSnapshot | null;
-  activeGameMode?: 'solo' | 'timetrial' | 'online' | 'drive';
+  activeGameMode?: 'solo' | 'timetrial' | 'online';
   isOnlineHost?: boolean;
   speedUnit: SpeedUnit;
   totalStars: number;
@@ -47,9 +47,7 @@ export function StatusModal({
   onOpenSettings,
 }: StatusModalProps) {
   const isPodium = snapshot
-    ? snapshot.mode === 'drive'
-      ? true
-      : snapshot.mode === 'timetrial'
+    ? snapshot.mode === 'timetrial'
       ? snapshot.challengePassed
       : snapshot.position <= 3
     : false;
@@ -188,9 +186,7 @@ export function StatusModal({
                 )}
 
                 <div className="text-[10px] font-extrabold uppercase tracking-widest text-cyan-300">
-                  {snapshot.mode === 'drive'
-                    ? 'Drive Libre · Gains Pièces'
-                    : snapshot.mode === 'online'
+                  {snapshot.mode === 'online'
                     ? 'Multijoueur · Ligne d’Arrivée'
                     : `T${snapshot.terrainIndex + 1} · ${snapshot.terrainCountry} · Niv. ${snapshot.level}`}
                 </div>
@@ -201,9 +197,7 @@ export function StatusModal({
                     isSoloDefeat ? 'text-rose-300' : isWinner ? 'text-amber-300' : 'text-white'
                   }`}
                 >
-                  {snapshot.mode === 'drive'
-                    ? 'Gains Encaissés !'
-                    : snapshot.mode === 'timetrial'
+                  {snapshot.mode === 'timetrial'
                     ? snapshot.challengePassed
                       ? 'Défi Réussi !'
                       : 'Chrono Terminé'
@@ -220,37 +214,35 @@ export function StatusModal({
                     : `Podium · ${snapshot.position}e`}
                 </h2>
 
-                {/* 3 Stars (hidden in free Drive mode) */}
-                {snapshot.mode !== 'drive' && (
-                  <div
-                    className="flex items-center justify-center gap-2.5 shrink-0"
-                    aria-label={`${starsEarned} étoiles sur 3`}
-                    data-testid="podium-stars"
-                  >
-                    {[1, 2, 3].map((slot) => {
-                      const earned = slot <= starsEarned;
-                      const sizeClass = isWinner && slot === 2 ? 'w-9 h-9 -translate-y-0.5' : 'w-8 h-8';
-                      return (
-                        <div
-                          key={slot}
-                          className={`${sizeClass} rounded-full flex items-center justify-center border ${
-                            earned
-                              ? `bg-amber-400/25 border-amber-300 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.45)] ${
-                                  isWinner ? `animate-victory-star ${starDelays[slot - 1]}` : ''
-                                }`
-                              : 'bg-slate-900/80 border-white/15 text-slate-600'
+                {/* 3 Stars */}
+                <div
+                  className="flex items-center justify-center gap-2.5 shrink-0"
+                  aria-label={`${starsEarned} étoiles sur 3`}
+                  data-testid="podium-stars"
+                >
+                  {[1, 2, 3].map((slot) => {
+                    const earned = slot <= starsEarned;
+                    const sizeClass = isWinner && slot === 2 ? 'w-9 h-9 -translate-y-0.5' : 'w-8 h-8';
+                    return (
+                      <div
+                        key={slot}
+                        className={`${sizeClass} rounded-full flex items-center justify-center border ${
+                          earned
+                            ? `bg-amber-400/25 border-amber-300 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.45)] ${
+                                isWinner ? `animate-victory-star ${starDelays[slot - 1]}` : ''
+                              }`
+                            : 'bg-slate-900/80 border-white/15 text-slate-600'
+                        }`}
+                      >
+                        <Star
+                          className={`${isWinner && slot === 2 ? 'w-5 h-5' : 'w-4 h-4'} ${
+                            earned ? 'fill-amber-300 text-amber-300' : ''
                           }`}
-                        >
-                          <Star
-                            className={`${isWinner && slot === 2 ? 'w-5 h-5' : 'w-4 h-4'} ${
-                              earned ? 'fill-amber-300 text-amber-300' : ''
-                            }`}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
 
                 <div className="flex items-center gap-2 flex-wrap justify-center mt-0.5">
                   {snapshot.isNewBest && (
@@ -323,16 +315,14 @@ export function StatusModal({
                 <div className="grid grid-cols-3 gap-2.5 text-center shrink-0">
                   <div className="rounded-xl bg-[#13203b] border border-white/10 py-2.5 px-2">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      {snapshot.mode === 'drive' ? 'Mode' : snapshot.mode === 'timetrial' ? 'Mode' : 'Position'}
+                      {snapshot.mode === 'timetrial' ? 'Mode' : 'Position'}
                     </div>
                     <div
                       className={`mt-0.5 text-2xl font-black italic tabular-nums ${
                         isSoloDefeat ? 'text-rose-300' : 'text-white'
                       }`}
                     >
-                      {snapshot.mode === 'drive'
-                        ? 'DRIVE'
-                        : snapshot.mode === 'timetrial'
+                      {snapshot.mode === 'timetrial'
                         ? snapshot.challengePassed
                           ? 'OR'
                           : 'FIN'
@@ -422,9 +412,7 @@ export function StatusModal({
                 ) : (
                   <div className="flex-1 min-h-0 rounded-xl bg-[#111c33] border border-white/10 p-3 flex flex-col justify-center gap-2">
                     <div className="text-xs font-bold text-slate-200 text-center">
-                      {snapshot.mode === 'drive'
-                        ? `${snapshot.rewardCoins.toLocaleString('fr-FR')} pièces créditées sur votre compte !`
-                        : snapshot.mode === 'solo'
+                      {snapshot.mode === 'solo'
                         ? isSoloDefeat
                           ? 'Terminez 1er, 2e ou 3e pour valider le niveau et débloquer le suivant.'
                           : `${starsEarned} étoile${starsEarned > 1 ? 's' : ''} gagnée${starsEarned > 1 ? 's' : ''} · Total : ${totalStars} ★`

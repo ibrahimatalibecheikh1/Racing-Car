@@ -22,6 +22,13 @@ import {
   type GraphicsQuality,
   type ResolutionMode,
 } from './settings';
+import {
+  WEATHER_SPECS,
+  getWeatherParticleCount,
+  resolveActiveWeather,
+  type WeatherId,
+  type WeatherMode,
+} from './weather';
 
 const _sample: TrackSample = {
   s: 0,
@@ -106,6 +113,8 @@ export interface SkywaySceneController {
   setCameraView: (view: CameraView) => void;
   setCameraShakeEnabled: (enabled: boolean) => void;
   setDisplayQuality: (resolution: ResolutionMode, graphics: GraphicsQuality) => void;
+  setWeatherMode: (mode: WeatherMode) => void;
+  getActiveWeatherId: () => WeatherId;
   getRenderInfo: () => DisplayRenderInfo;
   dispose: () => void;
   isSoftwareGl: boolean;
@@ -1558,6 +1567,117 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   turntableGroup.visible = false;
   scene.add(turntableGroup);
 
+  // --- Dynamic 3D Weather System (rain/storm streaks + snow/fog/sand particles) ---
+  const WEATHER_RAIN_MAX = 900;
+  const WEATHER_RAIN_BOX_X = 58;
+  const WEATHER_RAIN_BOX_Y = 28;
+  const WEATHER_RAIN_BOX_Z = 78;
+  const rainOffsets = new Float32Array(WEATHER_RAIN_MAX * 3);
+  const rainPositions = new Float32Array(WEATHER_RAIN_MAX * 2 * 3);
+  for (let i = 0; i < WEATHER_RAIN_MAX; i++) {
+    rainOffsets[i * 3] = (Math.random() - 0.5) * WEATHER_RAIN_BOX_X;
+    rainOffsets[i * 3 + 1] = Math.random() * WEATHER_RAIN_BOX_Y - 4;
+    rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * WEATHER_RAIN_BOX_Z;
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  rainGeo.setDrawRange(0, 0);
+  const rainMat = new THREE.LineBasicMaterial({
+    color: 0xc2e6ff,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+    fog: true,
+  });
+  const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  rainLines.visible = false;
+  scene.add(rainLines);
+
+  const particleCanvas = document.createElement('canvas');
+  particleCanvas.width = 64;
+  particleCanvas.height = 64;
+  const pCtx = particleCanvas.getContext('2d');
+  if (pCtx) {
+    const grad = pCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.68)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    pCtx.fillStyle = grad;
+    pCtx.fillRect(0, 0, 64, 64);
+  }
+  const weatherParticleTex = new THREE.CanvasTexture(particleCanvas);
+  weatherParticleTex.colorSpace = THREE.SRGBColorSpace;
+
+  const WEATHER_PTS_MAX = 680;
+  const WEATHER_PTS_BOX_X = 66;
+  const WEATHER_PTS_BOX_Y = 26;
+  const WEATHER_PTS_BOX_Z = 74;
+  const ptOffsets = new Float32Array(WEATHER_PTS_MAX * 3);
+  const ptSeeds = new Float32Array(WEATHER_PTS_MAX);
+  const ptPositions = new Float32Array(WEATHER_PTS_MAX * 3);
+  for (let i = 0; i < WEATHER_PTS_MAX; i++) {
+    ptOffsets[i * 3] = (Math.random() - 0.5) * WEATHER_PTS_BOX_X;
+    ptOffsets[i * 3 + 1] = Math.random() * WEATHER_PTS_BOX_Y - 3;
+    ptOffsets[i * 3 + 2] = (Math.random() - 0.5) * WEATHER_PTS_BOX_Z;
+    ptSeeds[i] = Math.random() * Math.PI * 2;
+  }
+  const weatherPtsGeo = new THREE.BufferGeometry();
+  weatherPtsGeo.setAttribute('position', new THREE.BufferAttribute(ptPositions, 3));
+  weatherPtsGeo.setDrawRange(0, 0);
+  const weatherPtsMat = new THREE.PointsMaterial({
+    color: 0xf8fbff,
+    map: weatherParticleTex,
+    size: 0.62,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    fog: true,
+  });
+  const weatherPoints = new THREE.Points(weatherPtsGeo, weatherPtsMat);
+  weatherPoints.frustumCulled = false;
+  weatherPoints.visible = false;
+  scene.add(weatherPoints);
+
+  const neutralSkyCanvas = document.createElement('canvas');
+  neutralSkyCanvas.width = 4;
+  neutralSkyCanvas.height = 128;
+  const nsCtx = neutralSkyCanvas.getContext('2d');
+  if (nsCtx) {
+    const sg = nsCtx.createLinearGradient(0, 0, 0, 128);
+    sg.addColorStop(0, '#5a6370');
+    sg.addColorStop(0.38, '#a8b2be');
+    sg.addColorStop(0.56, '#f2f5f8');
+    sg.addColorStop(1, '#c8d0d8');
+    nsCtx.fillStyle = sg;
+    nsCtx.fillRect(0, 0, 4, 128);
+  }
+  const neutralSkyTex = new THREE.CanvasTexture(neutralSkyCanvas);
+  neutralSkyTex.colorSpace = THREE.SRGBColorSpace;
+
+  let weatherModePref: WeatherMode = 'auto';
+  let activeWeatherId: WeatherId = 'sunny';
+  let weatherSnapPending = true;
+  let lightningTimer = 5.2;
+  let lightningFlash = 0;
+  const _targetBgColor = new THREE.Color(0xc8785c);
+  const _targetSkyTint = new THREE.Color(0xffd1b3);
+  const _targetFogColor = new THREE.Color(0xd68462);
+  const _targetHemiColor = new THREE.Color(0x99c4ff);
+  const _targetSunColor = new THREE.Color(0xffd580);
+  const _weatherColorTmp = new THREE.Color();
+  const _flashWhite = new THREE.Color(0xe0ecff);
+
+  const sceneBgColor =
+    scene.background instanceof THREE.Color
+      ? scene.background
+      : (() => {
+          const c = new THREE.Color(0xc8785c);
+          scene.background = c;
+          return c;
+        })();
+
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
   }
@@ -1574,22 +1694,27 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
   }
 
   let activeTerrainIdx = -1;
+  let currentTerrainRef = getTerrainForLevel(1);
+  let currentLevelRef = 1;
 
   function syncFromState(state: RaceWorldState, dt: number, elapsedSec: number) {
     const player = state.racers[state.playerIndex];
-    gantryGroup.visible = state.mode !== 'drive';
+    gantryGroup.visible = true;
     const terrain =
       state.mode === 'online' && state.onlineTerrainIndex !== undefined
         ? getTerrainByIndex(state.onlineTerrainIndex)
         : getTerrainForLevel(state.level);
+    currentTerrainRef = terrain;
+    currentLevelRef = state.level;
+    const nextWeatherId = resolveActiveWeather(weatherModePref, terrain.id, state.level);
+    if (nextWeatherId !== activeWeatherId) {
+      activeWeatherId = nextWeatherId;
+      lightningTimer = 3.8 + Math.random() * 4.2;
+    }
+    const wSpec = WEATHER_SPECS[activeWeatherId];
+
     if (terrain.index !== activeTerrainIdx) {
       activeTerrainIdx = terrain.index;
-      scene.background = new THREE.Color(terrain.skyHex);
-      skyMat.color.setHex(terrain.skyTintHex);
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.setHex(terrain.fogHex);
-        scene.fog.density = terrain.nightMode ? 0.0023 : 0.0019;
-      }
       sunHaloMat.color.setHex(terrain.sunHex);
       sunMat.color.setHex(terrain.sunHex).lerp(new THREE.Color(0xffffff), 0.45);
       terrainFloorMat.color.setHex(terrain.groundHex);
@@ -1602,11 +1727,95 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       roadMatAsphalt.color.setHex(terrain.roadTintHex);
       duneMat.color.setHex(terrain.duneHex);
       dunes.visible = terrain.hasDunes;
-      hemiLight.color.setHex(terrain.nightMode ? 0x5c85d6 : 0x99c4ff);
-      hemiLight.intensity = terrain.nightMode ? 0.72 : 1.05;
-      sunKeyLight.color.setHex(terrain.sunHex);
-      sunKeyLight.intensity = terrain.nightMode ? 1.2 : 1.88;
+      weatherSnapPending = true;
     }
+
+    // Smooth atmospheric weather blending (sky, fog, light, road wetness, lightning)
+    if (wSpec.lightning) {
+      lightningTimer -= dt;
+      if (lightningTimer <= 0) {
+        lightningFlash = 0.85 + Math.random() * 0.25;
+        lightningTimer = 4.5 + Math.random() * 5.0;
+      }
+      lightningFlash = Math.max(0, lightningFlash - dt * 3.1);
+    } else {
+      lightningFlash = 0;
+    }
+    const flashBoost = lightningFlash * lightningFlash;
+
+    _targetBgColor
+      .setHex(terrain.skyHex)
+      .lerp(_weatherColorTmp.setHex(wSpec.skyHex), wSpec.skyBlend);
+    _targetSkyTint
+      .setHex(terrain.skyTintHex)
+      .lerp(_weatherColorTmp.setHex(wSpec.skyTintHex), wSpec.skyBlend);
+    _targetFogColor
+      .setHex(terrain.fogHex)
+      .lerp(_weatherColorTmp.setHex(wSpec.fogHex), wSpec.fogBlend);
+    _targetHemiColor
+      .setHex(terrain.nightMode ? 0x5c85d6 : 0x99c4ff)
+      .lerp(_weatherColorTmp.setHex(wSpec.hemiColorHex), wSpec.skyBlend * 0.9);
+    _targetSunColor
+      .setHex(terrain.sunHex)
+      .lerp(_weatherColorTmp.setHex(wSpec.skyTintHex), wSpec.skyBlend * 0.35);
+
+    if (flashBoost > 0.01) {
+      _targetBgColor.lerp(_flashWhite, flashBoost * 0.48);
+      _targetSkyTint.lerp(_flashWhite, flashBoost * 0.55);
+      _targetFogColor.lerp(_flashWhite, flashBoost * 0.38);
+      _targetHemiColor.lerp(_flashWhite, flashBoost * 0.65);
+    }
+
+    const baseFogDensity = terrain.nightMode ? 0.0023 : 0.0019;
+    const targetFogDensity = Math.min(0.0105, baseFogDensity * wSpec.fogDensityMult);
+    const baseHemiInt = terrain.nightMode ? 0.72 : 1.05;
+    const targetHemiInt = baseHemiInt * wSpec.hemiIntensityMult + flashBoost * 1.45;
+    const baseSunInt = terrain.nightMode ? 1.2 : 1.88;
+    const targetSunInt = baseSunInt * wSpec.sunLightMult + flashBoost * 0.9;
+    const targetExposure = 1.08 * wSpec.exposureMult + flashBoost * 0.16;
+
+    const wantNeutralSky = wSpec.skyBlend >= 0.5;
+    const nextSkyMap = wantNeutralSky ? neutralSkyTex : textures.skyMap;
+    if (skyMat.map !== nextSkyMap) {
+      skyMat.map = nextSkyMap;
+      skyMat.needsUpdate = true;
+    }
+
+    const wLerp = weatherSnapPending ? 1 : 1 - Math.exp(-3.4 * Math.max(0.001, Math.min(0.1, dt)));
+    sceneBgColor.lerp(_targetBgColor, wLerp);
+    skyMat.color.lerp(_targetSkyTint, wLerp);
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.lerp(_targetFogColor, wLerp);
+      scene.fog.density += (targetFogDensity - scene.fog.density) * wLerp;
+    }
+    hemiLight.color.lerp(_targetHemiColor, wLerp);
+    hemiLight.intensity += (targetHemiInt - hemiLight.intensity) * wLerp;
+    sunKeyLight.color.lerp(_targetSunColor, wLerp);
+    sunKeyLight.intensity += (targetSunInt - sunKeyLight.intensity) * wLerp;
+    renderer.toneMappingExposure += (targetExposure - renderer.toneMappingExposure) * wLerp;
+
+    const targetSunOpacity = 0.94 * wSpec.sunVisibleOpacity;
+    sunMat.opacity += (targetSunOpacity - sunMat.opacity) * wLerp;
+    sunHaloMat.opacity = Math.max(0, Math.min(1, sunMat.opacity * 0.95));
+    sunHaloMat.transparent = true;
+    const showSun = sunMat.opacity > 0.04;
+    sunDisc.visible = showSun;
+    sunHalo.visible = showSun;
+
+    // Wet/dry road sheen response
+    const targetAsphaltRough = Math.max(0.2, Math.min(0.95, 0.72 * wSpec.roadRoughnessScale));
+    const targetAsphaltMetal = Math.max(0.04, Math.min(0.55, 0.14 + wSpec.roadMetalnessBoost));
+    roadMatAsphalt.roughness += (targetAsphaltRough - roadMatAsphalt.roughness) * wLerp;
+    roadMatAsphalt.metalness += (targetAsphaltMetal - roadMatAsphalt.metalness) * wLerp;
+    const targetCoastalRough = Math.max(0.18, Math.min(0.9, 0.62 * wSpec.roadRoughnessScale));
+    const targetCoastalMetal = Math.max(0.06, Math.min(0.58, 0.18 + wSpec.roadMetalnessBoost));
+    roadMatCoastal.roughness += (targetCoastalRough - roadMatCoastal.roughness) * wLerp;
+    roadMatCoastal.metalness += (targetCoastalMetal - roadMatCoastal.metalness) * wLerp;
+    const targetDirtRough = Math.max(0.45, Math.min(0.98, 0.92 * Math.max(0.65, wSpec.roadRoughnessScale)));
+    roadMatDirt.roughness += (targetDirtRough - roadMatDirt.roughness) * wLerp;
+    const targetLatRough = Math.max(0.4, Math.min(0.96, 0.88 * Math.max(0.6, wSpec.roadRoughnessScale)));
+    roadMatLaterite.roughness += (targetLatRough - roadMatLaterite.roughness) * wLerp;
+    weatherSnapPending = false;
 
     // 1. Place racers (hide rival cars during Garage 360° showroom; pool nearest 7 rivals if unlimited online room >8)
     const visibleRacers: RacerState[] = [];
@@ -2230,6 +2439,127 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     sunKeyLight.position.set(_camSample.x + 35, _camSample.y + 62, _camSample.z - 80);
     sunKeyLight.target.position.set(_camSample.x, _camSample.y, _camSample.z - 15);
     sunKeyLight.target.updateMatrixWorld();
+
+    // Update camera-anchored 3D weather particles (zero allocations)
+    const simpleTier = tierToSimple(qualityTier);
+    const activeCount = getWeatherParticleCount(wSpec, simpleTier);
+    const weatherDt = Math.max(0.001, Math.min(0.06, dt));
+    const speedFactor = garageShowcaseEnabled ? 0 : Math.min(28, player.speedMps * 0.25);
+
+    if (wSpec.particleKind === 'rain' && activeCount > 0) {
+      rainLines.visible = true;
+      weatherPoints.visible = false;
+      rainMat.color.setHex(wSpec.particleColorHex);
+      rainMat.opacity = garageShowcaseEnabled ? wSpec.particleOpacity * 0.45 : wSpec.particleOpacity;
+
+      const count = Math.min(WEATHER_RAIN_MAX, activeCount);
+      const halfX = WEATHER_RAIN_BOX_X * 0.5;
+      const halfZ = WEATHER_RAIN_BOX_Z * 0.5;
+      const minY = -4;
+      const streakDx = (wSpec.windSpeedX / wSpec.fallSpeedY) * wSpec.streakLength;
+      const streakDy = wSpec.streakLength;
+      const streakDz = ((wSpec.windSpeedZ + speedFactor) / wSpec.fallSpeedY) * wSpec.streakLength;
+
+      const camX = camera.position.x;
+      const camY = camera.position.y;
+      const camZ = camera.position.z;
+      const rx = _camSample.rx;
+      const rz = _camSample.rz;
+      const fx = _camSample.tx;
+      const fz = _camSample.tz;
+
+      const moveRight = wSpec.windSpeedX * weatherDt;
+      const moveY = -wSpec.fallSpeedY * weatherDt;
+      const moveBack = (wSpec.windSpeedZ + speedFactor) * weatherDt;
+
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        let ox = rainOffsets[idx] + moveRight;
+        let oy = rainOffsets[idx + 1] + moveY;
+        let oz = rainOffsets[idx + 2] + moveBack;
+
+        if (ox < -halfX) ox += WEATHER_RAIN_BOX_X;
+        else if (ox > halfX) ox -= WEATHER_RAIN_BOX_X;
+        if (oy < minY) oy += WEATHER_RAIN_BOX_Y;
+        if (oz > halfZ) oz -= WEATHER_RAIN_BOX_Z;
+        else if (oz < -halfZ) oz += WEATHER_RAIN_BOX_Z;
+
+        rainOffsets[idx] = ox;
+        rainOffsets[idx + 1] = oy;
+        rainOffsets[idx + 2] = oz;
+
+        // Forward in track space is (fx, fz), right is (rx, rz)
+        const wx = camX + rx * ox - fx * oz;
+        const wy = camY + oy;
+        const wz = camZ + rz * ox - fz * oz;
+
+        const v = i * 6;
+        rainPositions[v] = wx;
+        rainPositions[v + 1] = wy;
+        rainPositions[v + 2] = wz;
+        rainPositions[v + 3] = wx + rx * streakDx - fx * streakDz;
+        rainPositions[v + 4] = wy + streakDy;
+        rainPositions[v + 5] = wz + rz * streakDx - fz * streakDz;
+      }
+      rainGeo.setDrawRange(0, count * 2);
+      rainGeo.attributes.position.needsUpdate = true;
+    } else if (
+      (wSpec.particleKind === 'snow' || wSpec.particleKind === 'fog' || wSpec.particleKind === 'sand') &&
+      activeCount > 0
+    ) {
+      rainLines.visible = false;
+      weatherPoints.visible = true;
+      weatherPtsMat.color.setHex(wSpec.particleColorHex);
+      weatherPtsMat.opacity = garageShowcaseEnabled ? wSpec.particleOpacity * 0.45 : wSpec.particleOpacity;
+      weatherPtsMat.size = wSpec.particleSize;
+
+      const count = Math.min(WEATHER_PTS_MAX, activeCount);
+      const halfX = WEATHER_PTS_BOX_X * 0.5;
+      const halfZ = WEATHER_PTS_BOX_Z * 0.5;
+      const minY = -3;
+      const maxY = WEATHER_PTS_BOX_Y - 3;
+
+      const camX = camera.position.x;
+      const camY = camera.position.y;
+      const camZ = camera.position.z;
+      const rx = _camSample.rx;
+      const rz = _camSample.rz;
+      const fx = _camSample.tx;
+      const fz = _camSample.tz;
+
+      const moveRight = wSpec.windSpeedX * weatherDt;
+      const moveY = -wSpec.fallSpeedY * weatherDt;
+      const moveBack = (wSpec.windSpeedZ + speedFactor * (wSpec.particleKind === 'sand' ? 0.65 : 0.35)) * weatherDt;
+      const swayAmp = wSpec.particleKind === 'snow' ? 1.4 : wSpec.particleKind === 'fog' ? 0.9 : 0.4;
+
+      for (let i = 0; i < count; i++) {
+        const idx = i * 3;
+        const seed = ptSeeds[i];
+        let ox = ptOffsets[idx] + moveRight + Math.sin(elapsedSec * 1.4 + seed) * swayAmp * weatherDt;
+        let oy = ptOffsets[idx + 1] + moveY;
+        let oz = ptOffsets[idx + 2] + moveBack;
+
+        if (ox < -halfX) ox += WEATHER_PTS_BOX_X;
+        else if (ox > halfX) ox -= WEATHER_PTS_BOX_X;
+        if (oy < minY) oy += WEATHER_PTS_BOX_Y;
+        else if (oy > maxY) oy -= WEATHER_PTS_BOX_Y;
+        if (oz > halfZ) oz -= WEATHER_PTS_BOX_Z;
+        else if (oz < -halfZ) oz += WEATHER_PTS_BOX_Z;
+
+        ptOffsets[idx] = ox;
+        ptOffsets[idx + 1] = oy;
+        ptOffsets[idx + 2] = oz;
+
+        ptPositions[idx] = camX + rx * ox - fx * oz;
+        ptPositions[idx + 1] = camY + oy;
+        ptPositions[idx + 2] = camZ + rz * ox - fz * oz;
+      }
+      weatherPtsGeo.setDrawRange(0, count);
+      weatherPtsGeo.attributes.position.needsUpdate = true;
+    } else {
+      rainLines.visible = false;
+      weatherPoints.visible = false;
+    }
   }
 
   let mirrorFrameCounter = 0;
@@ -2535,6 +2865,13 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
       rig.dispose();
     }
 
+    rainGeo.dispose();
+    rainMat.dispose();
+    weatherPtsGeo.dispose();
+    weatherPtsMat.dispose();
+    weatherParticleTex.dispose();
+    neutralSkyTex.dispose();
+
     renderer.dispose();
   }
 
@@ -2601,6 +2938,16 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     cameraShakeEnabled = enabled;
   }
 
+  function setWeatherMode(mode: WeatherMode) {
+    weatherModePref = mode;
+    activeWeatherId = resolveActiveWeather(mode, currentTerrainRef.id, currentLevelRef);
+    weatherSnapPending = true;
+  }
+
+  function getActiveWeatherId(): WeatherId {
+    return activeWeatherId;
+  }
+
   return {
     syncFromState,
     renderFrame,
@@ -2612,6 +2959,8 @@ export function createSkywayScene(container: HTMLElement): SkywaySceneController
     setCameraView,
     setCameraShakeEnabled,
     setDisplayQuality,
+    setWeatherMode,
+    getActiveWeatherId,
     getRenderInfo,
     dispose,
     isSoftwareGl,
